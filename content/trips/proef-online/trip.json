@@ -46,6 +46,16 @@
       "type": "camping",
       "text": "**dat is de titel** · 1 december\n\nasd falsdkfj laskfj laksjf laksjf laksjf laksjf lkasj df",
       "photos": []
+    },
+    {
+      "id": "venlo",
+      "name": "Venlo",
+      "lat": 51.39245,
+      "lng": 6.15117,
+      "date": "2026-11-30",
+      "type": "camping",
+      "text": "",
+      "photos": []
     }
   ],
   "legs": [
@@ -69,6 +79,11 @@
       "from": "winterswijk",
       "to": "maastricht",
       "key": "51.96802,6.73787;50.85124,5.69098"
+    },
+    {
+      "from": "maastricht",
+      "to": "venlo",
+      "key": "50.85124,5.69098;51.39245,6.15117"
     }
   ]
 }
