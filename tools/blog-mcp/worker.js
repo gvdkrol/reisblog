@@ -11,6 +11,9 @@
 //   BLOG_PASSWORD   wachtwoord voor de inlogpagina
 
 import { OAuthProvider, AuthorizationError, CimdFetchError } from '@cloudflare/workers-oauth-provider';
+// Dezelfde regels als de editor: routes per traject (OSRM, met cache op key) en stop-id's.
+import { routeLegs } from '../../scripts/routing.mjs';
+import { slugify } from '../../src/slugify.js';
 
 const API = 'https://api.github.com';
 const TRIPS = 'content/trips';
@@ -97,7 +100,7 @@ async function readTrip(env, slug) {
 async function updateTrip(env, slug, change, message) {
   for (let attempt = 0; attempt < 3; attempt++) {
     const { sha, trip } = await readTrip(env, slug);
-    const result = change(trip);
+    const result = await change(trip);
     const res = await writeFile(env, `${TRIPS}/${slug}/trip.json`, JSON.stringify(trip, null, 2) + '\n', sha, message);
     if (res.ok) return result;
     if (res.status !== 409 && res.status !== 422) throw await ghError(res, 'opslaan');
@@ -106,6 +109,9 @@ async function updateTrip(env, slug, change, message) {
 }
 
 // ---------- tools ----------
+// fietstocht ontbreekt bewust: die heeft een eigen GPS-spoor nodig (editor op de laptop)
+const STOP_TYPES = ['camping', 'hotel', 'haven', 'bezienswaardigheid', 'eten', 'activiteit', 'highlight', 'via'];
+
 const TOOLS = [
   {
     name: 'reizen_lijst',
@@ -143,6 +149,38 @@ const TOOLS = [
       additionalProperties: false,
     },
     annotations: { readOnlyHint: false, destructiveHint: false, title: 'Blogbericht toevoegen' },
+  },
+  {
+    name: 'plaats_zoeken',
+    description:
+      'Zoekt een plaats, camping, hotel of bezienswaardigheid op (OpenStreetMap) en geeft max. 6 kandidaten met naam, omschrijving en coördinaten. Gebruik dit vóór stop_toevoegen en laat de gebruiker de juiste kiezen.',
+    inputSchema: {
+      type: 'object',
+      properties: { zoek: { type: 'string', description: 'bijv. "Camping Elbeblick, Dresden" of "Kasteel Schwerin"' } },
+      required: ['zoek'],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true, title: 'Plaats zoeken' },
+  },
+  {
+    name: 'stop_toevoegen',
+    description:
+      'Voegt een nieuwe stop toe aan een concept-reis, op volgorde van datum (of direct na een opgegeven stop), en berekent de route ernaartoe en erna opnieuw. Wordt meteen opgeslagen. Geeft het id van de nieuwe stop terug; daarna kan tekst_toevoegen een bericht bij die stop zetten.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        reis: { type: 'string', description: 'slug van de reis' },
+        naam: { type: 'string', description: 'naam van de stop, bijv. "Dresden"' },
+        datum: { type: 'string', description: 'JJJJ-MM-DD' },
+        type: { type: 'string', enum: STOP_TYPES, description: 'soort stop' },
+        lat: { type: 'number' },
+        lng: { type: 'number' },
+        na_stop: { type: 'string', description: 'optioneel: id van de stop waarna de nieuwe komt; anders op datum' },
+      },
+      required: ['reis', 'naam', 'datum', 'type', 'lat', 'lng'],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, title: 'Stop toevoegen' },
   },
 ];
 
@@ -214,6 +252,69 @@ async function callTool(name, args, env, props) {
     );
   }
 
+  if (name === 'plaats_zoeken') {
+    const q = String(args.zoek || '').trim().slice(0, 200);
+    if (!q) throw new Error('Geef op wat je zoekt.');
+    const url = `https://nominatim.openstreetmap.org/search?format=jsonv2&limit=6&accept-language=nl&q=${encodeURIComponent(q)}`;
+    const res = await fetch(url, { headers: { 'User-Agent': 'reisblog-import/1.0 (blog-connector)' } });
+    if (!res.ok) throw new Error(`Zoeken lukte niet (OpenStreetMap ${res.status}). Probeer het over een paar seconden opnieuw.`);
+    return (await res.json()).map((r) => ({
+      naam: r.name || r.display_name.split(',')[0],
+      omschrijving: r.display_name,
+      soort: r.type,
+      lat: Math.round(Number(r.lat) * 1e5) / 1e5,
+      lng: Math.round(Number(r.lon) * 1e5) / 1e5,
+    }));
+  }
+
+  if (name === 'stop_toevoegen') {
+    const { reis, datum, type, na_stop } = args;
+    const naam = String(args.naam || '').replace(/\s+/g, ' ').trim().slice(0, 80);
+    const lat = Number(args.lat);
+    const lng = Number(args.lng);
+    if (!naam) throw new Error('naam is verplicht.');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(datum || '') || isNaN(Date.parse(datum))) throw new Error('datum moet JJJJ-MM-DD zijn.');
+    if (!STOP_TYPES.includes(type)) throw new Error(`type moet een van deze zijn: ${STOP_TYPES.join(', ')}.`);
+    if (!(Math.abs(lat) <= 90 && Math.abs(lng) <= 180)) throw new Error('lat/lng zijn ongeldig.');
+    const who = String(props?.naam || 'onbekend').slice(0, 40);
+    return updateTrip(
+      env,
+      reis,
+      async (trip) => {
+        if (!trip.draft && env.ONLY_DRAFTS !== 'false') {
+          throw new Error(`"${trip.title}" is geen concept-reis; in deze proef kan alleen aan concept-reizen worden geschreven.`);
+        }
+        const stops = (trip.stops ||= []);
+        let at;
+        if (na_stop) {
+          const i = stops.findIndex((s) => s.id === na_stop);
+          if (i < 0) throw new Error(`Stop "${na_stop}" bestaat niet in deze reis.`);
+          at = i + 1;
+        } else {
+          // na de laatste stop met dezelfde of een eerdere datum
+          at = 0;
+          stops.forEach((s, i) => { if (!s.date || s.date <= datum) at = i + 1; });
+        }
+        const base = slugify(naam) || 'stop';
+        let id = base;
+        for (let n = 2; stops.some((s) => s.id === id); n++) id = `${base}-${n}`;
+        const stop = { id, name: naam, lat, lng, date: datum, type, text: '', photos: [] };
+        stops.splice(at, 0, stop);
+        const { legs, warnings } = await routeLegs(trip);
+        trip.legs = legs;
+        const into = legs.find((l) => l.to === id);
+        return {
+          opgeslagen: true,
+          reis: trip.title,
+          stop: { id, naam, datum, type, positie: at + 1, van: stops.length },
+          route_ernaartoe: into?.km != null ? `${into.km} km` + (into.minutes ? `, ${into.minutes} min` : '') : null,
+          waarschuwingen: warnings.length ? warnings : undefined,
+        };
+      },
+      `Stop via Claude (${who}): ${naam} — ${reis}`,
+    );
+  }
+
   throw new Error(`Onbekende tool: ${name}`);
 }
 
@@ -233,9 +334,9 @@ async function handleRpc(msg, env, props) {
       return reply({
         protocolVersion: asked && asked >= KNOWN_VERSIONS[0] ? asked : KNOWN_VERSIONS.at(-1),
         capabilities: { tools: { listChanged: false } },
-        serverInfo: { name: 'rondjewereld-blog', title: 'Rondjewereld reisblog', version: '0.1.0' },
+        serverInfo: { name: 'rondjewereld-blog', title: 'Rondjewereld reisblog', version: '0.2.0' },
         instructions:
-          'Hiermee schrijf je blogberichten in het reisblog van rondjewereld.nl. Werkwijze: reizen_lijst → reis_lezen → kies de stop op de juiste datum → laat de gebruiker titel en tekst bevestigen → tekst_toevoegen. Schrijf in het Nederlands, in de stijl van de gebruiker; verzin geen feiten.',
+          'Hiermee schrijf je blogberichten in het reisblog van rondjewereld.nl. Werkwijze: reizen_lijst → reis_lezen → kies de stop op de juiste datum → laat de gebruiker titel en tekst bevestigen → tekst_toevoegen. Bestaat de plek nog niet: plaats_zoeken → laat de gebruiker de juiste kandidaat en het type (camping, hotel, bezienswaardigheid …) kiezen → stop_toevoegen → daarna tekst_toevoegen bij het nieuwe id. Schrijf in het Nederlands, in de stijl van de gebruiker; verzin geen feiten.',
       });
     }
     case 'ping':

@@ -1,0 +1,621 @@
+<title>Reisblog schrijven</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow:ital,wght@0,400;0,500;0,600;1,400&family=Barlow+Condensed:wght@600;700;800&family=Chivo+Mono:wght@500;700&display=swap">
+<style>
+/* Vertrekbord: één donker bord (bewust één thema, net als rondjewereld.nl), geel bord als kop,
+   rijen als een vertrektabel. Drie stappen onder elkaar: reis → stop → bericht. */
+:root {
+  --sign: #ffcc00;
+  --sign-ink: #121212;
+  --bg: #08090a;
+  --board: #0f1011;
+  --tile: #1d1f21;
+  --line: #2a2c2e;
+  --text: #f2efe6;
+  --muted: #a5a39b;
+  --faint: #6f6d67;
+  --ok: #7bd88f;
+  --err: #ff8f7a;
+  --cond: 'Barlow Condensed', 'Arial Narrow', sans-serif;
+  --mono: 'Chivo Mono', ui-monospace, 'Cascadia Mono', monospace;
+  --font: 'Barlow', 'Segoe UI', system-ui, sans-serif;
+  color-scheme: dark;
+}
+html, body { background: var(--bg); color: var(--text); }
+body {
+  font: 400 16px/1.5 var(--font);
+  padding-block: 20px 48px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+}
+::selection { background: var(--sign); color: var(--sign-ink); }
+.wrap { max-width: 760px; margin: 0 auto; display: grid; gap: 22px; }
+
+/* kop: geel bord */
+.sign {
+  display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
+  background: var(--sign); color: var(--sign-ink);
+  padding: 12px 18px; border-radius: 4px;
+}
+.sign h1 { margin: 0; font: 800 clamp(1.6rem, 6vw, 2.4rem)/0.95 var(--cond); text-transform: uppercase; letter-spacing: 0.01em; }
+.sign .sub { font: 700 0.78rem/1.2 var(--mono); text-transform: uppercase; letter-spacing: 0.08em; margin-left: auto; }
+
+/* stappen */
+.step { display: grid; gap: 10px; }
+.step-head { display: flex; align-items: baseline; gap: 10px; border-bottom: 2px solid var(--sign); padding-bottom: 6px; }
+.step-head .nr { font: 700 0.8rem var(--mono); color: var(--sign-ink); background: var(--sign); padding: 1px 7px; border-radius: 2px; }
+.step-head h2 { margin: 0; font: 700 1.35rem/1 var(--cond); text-transform: uppercase; letter-spacing: 0.04em; }
+.step-head .hint { margin-left: auto; color: var(--faint); font: 500 0.75rem var(--mono); text-transform: uppercase; letter-spacing: 0.06em; }
+.step[aria-disabled="true"] { opacity: 0.45; pointer-events: none; }
+
+label { font: 600 0.8rem var(--mono); text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+select, input, textarea {
+  width: 100%; box-sizing: border-box;
+  background: var(--board); color: var(--text);
+  border: 1px solid var(--line); border-radius: 3px;
+  font: 500 1rem var(--font); padding: 10px 12px;
+}
+textarea { min-height: 220px; resize: vertical; line-height: 1.55; }
+select:focus, input:focus, textarea:focus { outline: 2px solid var(--sign); border-color: transparent; }
+.field { display: grid; gap: 5px; min-width: 0; }
+.row2 { display: grid; grid-template-columns: 1fr 170px; gap: 12px; }
+@media (max-width: 520px) { .row2 { grid-template-columns: 1fr; } }
+
+/* vertrektabel met stops */
+.board { background: var(--board); border: 1px solid var(--line); border-radius: 4px; overflow: hidden; }
+.board-row {
+  display: grid; grid-template-columns: 92px minmax(0, 1fr) auto; gap: 12px; align-items: center;
+  width: 100%; text-align: left; background: none; color: inherit; border: 0;
+  border-bottom: 1px solid var(--line); padding: 10px 14px; cursor: pointer; font: inherit;
+}
+.board-row:last-child { border-bottom: 0; }
+.board-row:hover { background: var(--tile); }
+.board-row:focus-visible { outline: 2px solid var(--sign); outline-offset: -2px; }
+.board-row[aria-pressed="true"] { background: var(--tile); box-shadow: inset 4px 0 0 var(--sign); }
+.board-row .when { font: 700 0.85rem var(--mono); color: var(--sign); font-variant-numeric: tabular-nums; }
+.board-row .name { font: 700 1.15rem/1.15 var(--cond); letter-spacing: 0.02em; text-transform: uppercase; }
+.board-row .excerpt { display: block; font: 400 0.85rem/1.35 var(--font); color: var(--muted); text-transform: none; letter-spacing: 0; margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.board-row .type { font: 600 0.7rem var(--mono); text-transform: uppercase; letter-spacing: 0.06em; color: var(--faint); border: 1px solid var(--line); padding: 2px 6px; border-radius: 2px; }
+.empty { padding: 16px; color: var(--muted); }
+
+/* voorbeeld van de kopregel zoals hij in de reis komt */
+.preview { font: 500 0.85rem var(--mono); color: var(--muted); background: var(--board); border: 1px dashed var(--line); padding: 8px 12px; border-radius: 3px; overflow-wrap: anywhere; }
+.preview b { color: var(--text); }
+
+/* knoppen */
+.actions { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+button.btn {
+  font: 700 1.05rem/1 var(--cond); text-transform: uppercase; letter-spacing: 0.06em;
+  padding: 12px 20px; border-radius: 3px; border: 1px solid var(--line);
+  background: var(--tile); color: var(--text); cursor: pointer;
+}
+button.btn:hover { border-color: var(--muted); }
+button.btn:focus-visible { outline: 2px solid var(--sign); outline-offset: 2px; }
+button.btn.primary { background: var(--sign); color: var(--sign-ink); border-color: var(--sign); }
+button.btn:disabled { opacity: 0.5; cursor: default; }
+button.btn.mic[aria-pressed="true"] { background: var(--err); color: var(--sign-ink); border-color: var(--err); }
+
+/* meldingen */
+.notice { border: 1px solid var(--line); border-left: 4px solid var(--sign); background: var(--board); padding: 12px 14px; border-radius: 3px; display: grid; gap: 8px; }
+.notice.err { border-left-color: var(--err); }
+.notice.ok { border-left-color: var(--ok); }
+.notice p { margin: 0; }
+.notice code { font: 500 0.85rem var(--mono); color: var(--sign); overflow-wrap: anywhere; }
+.status { font: 500 0.8rem var(--mono); color: var(--faint); }
+.counter { margin-left: auto; font: 500 0.75rem var(--mono); color: var(--faint); font-variant-numeric: tabular-nums; }
+
+/* nieuwe stop */
+.newstop { display: grid; gap: 12px; border: 1px solid var(--line); border-top: 2px solid var(--sign); background: var(--board); padding: 14px; border-radius: 0 0 4px 4px; }
+.newstop .board { background: var(--bg); }
+.search-row { display: flex; gap: 8px; }
+.search-row input { min-width: 0; flex: 1; }
+.row3 { display: grid; grid-template-columns: minmax(0, 1fr) 190px 170px; gap: 12px; }
+@media (max-width: 640px) { .row3 { grid-template-columns: 1fr; } }
+.place { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; }
+.place .name { font-size: 1.05rem; }
+.place .coord { font: 500 0.75rem var(--mono); color: var(--faint); font-variant-numeric: tabular-nums; align-self: center; }
+.place .excerpt { white-space: normal; grid-column: 1 / -1; }
+.place a { color: var(--sign); font: 500 0.75rem var(--mono); }
+
+@media (prefers-reduced-motion: no-preference) {
+  .board-row { transition: background 0.12s; }
+}
+</style>
+
+<div class="wrap">
+  <header class="sign">
+    <h1>Reisblog schrijven</h1>
+    <span class="sub">rondjewereld.nl</span>
+  </header>
+
+  <div id="notice" class="notice" hidden></div>
+
+  <section class="step" id="step-trip">
+    <div class="step-head"><span class="nr">1</span><h2>Reis</h2><span class="hint" id="trip-hint"></span></div>
+    <div class="field">
+      <label for="trip">Kies de reis</label>
+      <select id="trip" disabled><option>Reizen laden…</option></select>
+    </div>
+    <div class="actions" id="connect-actions" hidden>
+      <button class="btn primary" id="connect" type="button">Reizen laden</button>
+      <span class="status">Claude vraagt eenmalig of deze pagina de connector mag gebruiken.</span>
+    </div>
+  </section>
+
+  <section class="step" id="step-stop" aria-disabled="true">
+    <div class="step-head"><span class="nr">2</span><h2>Stop</h2><span class="hint">waar hoort het bericht bij?</span></div>
+    <div class="board" id="stops"><div class="empty">Kies eerst een reis.</div></div>
+    <div class="actions"><button class="btn" id="new-stop" type="button" aria-expanded="false">+ Nieuwe stop</button></div>
+
+    <div class="newstop" id="newstop" hidden>
+      <div class="field">
+        <label for="place-q">Zoek de plek</label>
+        <div class="search-row">
+          <input id="place-q" placeholder="Bijv. Camping Elbeblick Dresden of Schloss Schwerin" maxlength="200">
+          <button class="btn" id="place-search" type="button">Zoeken</button>
+        </div>
+      </div>
+      <div class="board" id="places" hidden></div>
+      <div class="row3">
+        <div class="field"><label for="ns-name">Naam van de stop</label><input id="ns-name" maxlength="80"></div>
+        <div class="field"><label for="ns-type">Soort</label>
+          <select id="ns-type">
+            <option value="camping">Camping</option>
+            <option value="hotel">Hotel</option>
+            <option value="haven">Haven</option>
+            <option value="bezienswaardigheid">Bezienswaardigheid</option>
+            <option value="eten">Eten</option>
+            <option value="activiteit">Activiteit</option>
+            <option value="highlight">Highlight</option>
+            <option value="via">Via-punt (alleen route)</option>
+          </select>
+        </div>
+        <div class="field"><label for="ns-date">Datum</label><input id="ns-date" type="date"></div>
+      </div>
+      <div class="actions">
+        <button class="btn primary" id="ns-add" type="button" disabled>Stop toevoegen</button>
+        <button class="btn" id="ns-cancel" type="button">Annuleren</button>
+        <span class="status" id="ns-status"></span>
+      </div>
+    </div>
+  </section>
+
+  <section class="step" id="step-post" aria-disabled="true">
+    <div class="step-head"><span class="nr">3</span><h2>Bericht</h2><span class="hint" id="post-hint"></span></div>
+    <div class="row2">
+      <div class="field"><label for="title">Titel</label><input id="title" maxlength="120" placeholder="Bijv. Langs de Elbe naar Dresden"></div>
+      <div class="field"><label for="date">Datum</label><input id="date" type="date"></div>
+    </div>
+    <div class="field">
+      <div style="display:flex;align-items:baseline;gap:8px"><label for="text">Tekst</label><span class="counter" id="counter"></span></div>
+      <textarea id="text" placeholder="Wat hebben jullie vandaag gedaan? Lege regel = nieuwe alinea."></textarea>
+    </div>
+    <div class="preview" id="preview">Kopregel in de reis: <b>**titel**</b> · datum</div>
+    <div class="actions">
+      <button class="btn primary" id="save" type="button" disabled>Opslaan in de reis</button>
+      <button class="btn mic" id="mic" type="button" aria-pressed="false" hidden>Dicteren</button>
+      <span class="status" id="save-status"></span>
+    </div>
+  </section>
+</div>
+
+<script>
+const SERVER = 'Rondjewereld mcp';
+const CONNECTOR_URL = 'https://blog.rondjewereld.nl/mcp';
+const MAX_TEXT = 20000;
+const $ = (id) => document.getElementById(id);
+const dayMonth = new Intl.DateTimeFormat('nl-NL', { day: 'numeric', month: 'long', timeZone: 'UTC' });
+const shortDate = new Intl.DateTimeFormat('nl-NL', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
+
+let mcp = null;
+let dictation = null;
+let trips = [];
+let trip = null;      // { slug, titel, concept, stops }
+let stopId = null;
+let saving = false;
+
+// ---------- concept in de browser bewaren (alleen voor deze kijker) ----------
+const store = {
+  get(k) { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} },
+  del(k) { try { localStorage.removeItem(k); } catch {} },
+};
+const DRAFT = 'bloggen-concept';
+function saveDraft() {
+  store.set(DRAFT, { trip: trip?.slug, stop: stopId, title: $('title').value, date: $('date').value, text: $('text').value });
+}
+
+// ---------- meldingen ----------
+function notice(kind, parts) {
+  const el = $('notice');
+  el.className = 'notice' + (kind ? ' ' + kind : '');
+  el.replaceChildren(...parts);
+  el.hidden = false;
+  // de melding staat bovenaan: breng hem in beeld
+  el.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
+}
+function clearNotice() { $('notice').hidden = true; }
+function p(...nodes) {
+  const el = document.createElement('p');
+  for (const n of nodes) el.append(typeof n === 'string' ? document.createTextNode(n) : n);
+  return el;
+}
+function code(t) { const c = document.createElement('code'); c.textContent = t; return c; }
+function button(label, onClick) {
+  const b = document.createElement('button');
+  b.className = 'btn'; b.type = 'button'; b.textContent = label;
+  b.addEventListener('click', onClick);
+  return b;
+}
+
+// Foutmelding per soort fout: elke soort heeft een eigen oplossing.
+function explain(err, { retry, isWrite, tool } = {}) {
+  const c = err?.code;
+  const parts = [];
+  const unknownTool = /onbekende tool|unknown tool|not found|niet gevonden/i.test(toolMessage(err)) && c !== 'server_not_connected';
+  if (tool && (unknownTool || c === 'not_in_manifest')) {
+    parts.push(p('Claude kent de functie ', code(tool), ' van de connector nog niet. De connector is bijgewerkt, maar claude.ai onthoudt de oude lijst met functies.'));
+    parts.push(p('Ga naar claude.ai → Instellingen → Connectors → ', code(SERVER), ', klik op Disconnect en daarna op Connect, en log opnieuw in. Laad daarna deze pagina opnieuw en sta de nieuwe functie toe als dat gevraagd wordt.'));
+    if (retry) parts.push(button('Opnieuw proberen', retry));
+  } else if (c === 'server_not_connected' || c === 'server_not_found' || c === 'selection_required') {
+    parts.push(p('De connector ', code(SERVER), ' is niet gevonden in je Claude-account.'));
+    parts.push(p('Voeg hem toe in claude.ai → Instellingen → Connectors → Add custom connector, met precies de naam ', code(SERVER), ' en het adres ', code(CONNECTOR_URL), '. Log in met je naam en het blogwachtwoord en laad daarna deze pagina opnieuw.'));
+  } else if (c === 'needs_reauth') {
+    parts.push(p('Je bent uitgelogd bij de connector. Ga naar claude.ai → Instellingen → Connectors, klik bij ', code(SERVER), ' op Connect en log opnieuw in.'));
+  } else if (c === 'not_in_manifest' || c === 'approval_required' || c === 'consent_required') {
+    parts.push(p('Deze pagina mag de connector nog niet gebruiken. Klik op de knop en kies Toestaan.'));
+    if (retry) parts.push(button('Opnieuw proberen', retry));
+  } else if (c === 'blocked_by_policy') {
+    parts.push(p('Je organisatie staat deze connector niet toe.'));
+  } else if (c === 'tool_error') {
+    parts.push(p(toolMessage(err)));
+  } else if (c === 'server_unavailable' || c === 'upstream_error' || c === 'rate_limited') {
+    parts.push(p(isWrite
+      ? 'De connector antwoordde niet op tijd. Het bericht is misschien toch opgeslagen: kijk eerst bij de stop hieronder voordat je opnieuw opslaat.'
+      : 'De connector antwoordde niet. Probeer het zo nog eens.'));
+    if (retry) parts.push(button(isWrite ? 'Stop opnieuw bekijken' : 'Opnieuw proberen', retry));
+  } else if (c === 'not_granted' || c === 'capability_disabled' || c === 'capability_removed') {
+    parts.push(p('In deze weergave kan de pagina geen connectors gebruiken. Open hem in claude.ai in de browser of de desktop-app.'));
+  } else {
+    parts.push(p('Er ging iets mis: ' + (err?.message || String(err))));
+    if (retry) parts.push(button('Opnieuw proberen', retry));
+  }
+  notice('err', parts);
+}
+function toolMessage(err) {
+  const block = err?.result?.content?.find?.((b) => b.type === 'text');
+  return block?.text || err?.message || 'De connector meldde een fout.';
+}
+
+// ---------- connector ----------
+async function call(tool, input, opts) {
+  const res = await mcp.callTool(SERVER, tool, input, opts);
+  let data = res.payload;
+  if (typeof data === 'string') { try { data = JSON.parse(data); } catch {} }
+  return data;
+}
+
+async function loadTrips() {
+  $('connect-actions').hidden = true;
+  $('trip-hint').textContent = 'laden…';
+  try {
+    trips = await call('reizen_lijst', {}, { cache: { refresh: true } });
+    clearNotice();
+    renderTrips();
+  } catch (err) {
+    $('trip-hint').textContent = '';
+    $('connect-actions').hidden = false;
+    explain(err, { retry: loadTrips });
+  }
+}
+
+function renderTrips() {
+  const sel = $('trip');
+  const sorted = [...trips].sort((a, b) => (b.concept === true) - (a.concept === true) || a.titel.localeCompare(b.titel, 'nl'));
+  const opts = [new Option('— kies een reis —', '')];
+  for (const t of sorted) {
+    const o = new Option(t.titel + (t.concept ? '  (concept)' : ''), t.slug);
+    // proef: de connector schrijft alleen in concept-reizen
+    o.disabled = t.concept !== true;
+    opts.push(o);
+  }
+  sel.replaceChildren(...opts);
+  sel.disabled = false;
+  const n = trips.filter((t) => t.concept === true).length;
+  $('trip-hint').textContent = n === 1 ? '1 concept-reis' : n + ' concept-reizen';
+  const draft = store.get(DRAFT);
+  if (draft?.trip && trips.some((t) => t.slug === draft.trip && t.concept === true)) {
+    sel.value = draft.trip;
+    openTrip(draft.trip, draft.stop);
+  }
+}
+
+async function openTrip(slug, keepStop, fromDraft = true) {
+  trip = null; stopId = null;
+  $('step-stop').setAttribute('aria-disabled', slug ? 'false' : 'true');
+  setPostEnabled(false);
+  if (!slug) { $('stops').replaceChildren(emptyRow('Kies eerst een reis.')); return; }
+  $('stops').replaceChildren(emptyRow('Stops laden…'));
+  try {
+    trip = await call('reis_lezen', { reis: slug }, { cache: { refresh: true } });
+    clearNotice();
+    renderStops();
+    if (keepStop && trip.stops.some((s) => s.id === keepStop)) selectStop(keepStop, fromDraft);
+  } catch (err) {
+    $('stops').replaceChildren(emptyRow('De stops konden niet worden geladen.'));
+    explain(err, { retry: () => openTrip(slug, keepStop) });
+  }
+}
+
+function emptyRow(text) {
+  const d = document.createElement('div');
+  d.className = 'empty'; d.textContent = text;
+  return d;
+}
+
+const TYPES = { camping: 'camping', overnachting: 'camping', hotel: 'hotel', haven: 'haven', bezienswaardigheid: 'bezienswaardig', eten: 'eten', activiteit: 'activiteit', highlight: 'highlight', fietstocht: 'fietstocht', via: 'via' };
+
+function renderStops() {
+  const rows = (trip.stops || []).filter((s) => s.type !== 'via').map((s) => {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'board-row'; b.dataset.id = s.id;
+    b.setAttribute('aria-pressed', String(s.id === stopId));
+    const when = document.createElement('span'); when.className = 'when';
+    when.textContent = s.datum ? shortDate.format(new Date(s.datum)) : '—';
+    const name = document.createElement('span'); name.className = 'name'; name.textContent = s.naam || s.id;
+    const ex = document.createElement('span'); ex.className = 'excerpt';
+    ex.textContent = (s.tekst || '').replace(/\*\*/g, '').replace(/\s+/g, ' ').trim() || 'nog geen tekst';
+    name.append(ex);
+    const type = document.createElement('span'); type.className = 'type'; type.textContent = TYPES[s.type] || s.type || '';
+    b.append(when, name, type);
+    b.addEventListener('click', () => selectStop(s.id));
+    return b;
+  });
+  $('stops').replaceChildren(...(rows.length ? rows : [emptyRow('Deze reis heeft nog geen stops.')]));
+}
+
+function selectStop(id, fromDraft) {
+  stopId = id;
+  for (const r of $('stops').querySelectorAll('.board-row')) r.setAttribute('aria-pressed', String(r.dataset.id === id));
+  const s = trip.stops.find((x) => x.id === id);
+  setPostEnabled(true);
+  $('post-hint').textContent = 'bij ' + (s?.naam || id);
+  const draft = store.get(DRAFT);
+  if (fromDraft && draft) {
+    $('title').value = draft.title || '';
+    $('date').value = draft.date || s?.datum || '';
+    $('text').value = draft.text || '';
+  } else if (s?.datum && (!$('date').value || !$('text').value.trim())) {
+    $('date').value = s.datum;
+  }
+  update();
+  saveDraft();
+}
+
+function setPostEnabled(on) {
+  $('step-post').setAttribute('aria-disabled', on ? 'false' : 'true');
+  if (!on) $('post-hint').textContent = '';
+  update();
+}
+
+// ---------- formulier ----------
+function update() {
+  const title = $('title').value.trim();
+  const date = $('date').value;
+  const text = $('text').value.trim();
+  $('counter').textContent = text.length ? text.length.toLocaleString('nl-NL') + ' / ' + MAX_TEXT.toLocaleString('nl-NL') : '';
+  const pv = $('preview');
+  const b = document.createElement('b');
+  b.textContent = '**' + (title || 'titel') + '**';
+  pv.replaceChildren('Kopregel in de reis: ', b, ' · ' + (date ? dayMonth.format(new Date(date)) : 'datum'));
+  $('save').disabled = saving || !stopId || !title || !date || !text || text.length > MAX_TEXT;
+}
+
+async function save() {
+  if ($('save').disabled) return;
+  const s = trip.stops.find((x) => x.id === stopId);
+  const input = { reis: trip.slug, stop: stopId, titel: $('title').value.trim(), datum: $('date').value, tekst: $('text').value.trim() };
+  saving = true; update();
+  $('save-status').textContent = 'Opslaan…';
+  try {
+    await call('tekst_toevoegen', input);
+    $('save-status').textContent = '';
+    notice('ok', [p('Opgeslagen bij ', code(s?.naam || stopId), '. De site wordt binnen een paar minuten bijgewerkt (concept-reizen blijven verborgen tot je het concept uitzet).')]);
+    $('title').value = ''; $('text').value = '';
+    store.del(DRAFT);
+    saveDraft();
+    await mcp.invalidate(SERVER, 'reis_lezen').catch(() => {});
+    openTrip(trip.slug, stopId);
+  } catch (err) {
+    $('save-status').textContent = '';
+    explain(err, { isWrite: true, retry: () => openTrip(trip.slug, stopId) });
+  } finally {
+    saving = false; update();
+  }
+}
+
+// ---------- nieuwe stop ----------
+let place = null; // gekozen kandidaat { naam, omschrijving, lat, lng }
+let adding = false;
+
+function toggleNewStop(open) {
+  $('newstop').hidden = !open;
+  $('new-stop').setAttribute('aria-expanded', String(open));
+  if (open) {
+    if (!$('ns-date').value) {
+      const dated = (trip?.stops || []).map((s) => s.datum).filter(Boolean).sort();
+      $('ns-date').value = dated.at(-1) || new Date().toISOString().slice(0, 10);
+    }
+    $('place-q').focus();
+  }
+  updateNewStop();
+}
+
+async function searchPlace() {
+  const q = $('place-q').value.trim();
+  if (!q) return;
+  $('ns-status').textContent = 'Zoeken…';
+  $('place-search').disabled = true;
+  try {
+    const hits = await call('plaats_zoeken', { zoek: q });
+    $('ns-status').textContent = '';
+    renderPlaces(Array.isArray(hits) ? hits : []);
+  } catch (err) {
+    $('ns-status').textContent = 'Zoeken lukte niet (' + (err?.code || 'fout') + '); zie de melding bovenaan.';
+    explain(err, { retry: searchPlace, tool: 'plaats_zoeken' });
+  } finally {
+    $('place-search').disabled = false;
+  }
+}
+
+function renderPlaces(hits) {
+  const box = $('places');
+  box.hidden = false;
+  place = null;
+  if (!hits.length) {
+    box.replaceChildren(emptyRow('Niets gevonden. Probeer een andere schrijfwijze of voeg de plaatsnaam toe.'));
+    updateNewStop();
+    return;
+  }
+  box.replaceChildren(...hits.map((h) => {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'board-row place';
+    b.setAttribute('aria-pressed', 'false');
+    const name = document.createElement('span'); name.className = 'name'; name.textContent = h.naam;
+    const coord = document.createElement('span'); coord.className = 'coord';
+    coord.textContent = Number(h.lat).toFixed(4) + ', ' + Number(h.lng).toFixed(4);
+    const ex = document.createElement('span'); ex.className = 'excerpt'; ex.textContent = h.omschrijving || '';
+    b.append(name, coord, ex);
+    b.addEventListener('click', () => {
+      place = h;
+      for (const r of box.querySelectorAll('.board-row')) r.setAttribute('aria-pressed', String(r === b));
+      if (!$('ns-name').value.trim() || $('ns-name').dataset.auto === '1') {
+        $('ns-name').value = h.naam;
+        $('ns-name').dataset.auto = '1';
+      }
+      updateNewStop();
+    });
+    return b;
+  }));
+  updateNewStop();
+}
+
+function updateNewStop() {
+  $('ns-add').disabled = adding || !trip || !place || !$('ns-name').value.trim() || !$('ns-date').value;
+}
+
+async function addStop() {
+  if ($('ns-add').disabled) return;
+  const input = {
+    reis: trip.slug,
+    naam: $('ns-name').value.trim(),
+    datum: $('ns-date').value,
+    type: $('ns-type').value,
+    lat: Number(place.lat),
+    lng: Number(place.lng),
+  };
+  adding = true; updateNewStop();
+  $('ns-status').textContent = 'Toevoegen en route berekenen…';
+  try {
+    const res = await call('stop_toevoegen', input);
+    $('ns-status').textContent = '';
+    const id = res?.stop?.id;
+    const parts = [p('Stop ', code(input.naam), ' toegevoegd' + (res?.stop?.positie ? ' als ' + res.stop.positie + 'e van ' + res.stop.van : '') + (res?.route_ernaartoe ? ' (' + res.route_ernaartoe + ' vanaf de vorige stop)' : '') + '. Je kunt er nu een bericht bij schrijven.')];
+    if (res?.waarschuwingen?.length) parts.push(p('Let op: ' + res.waarschuwingen.join('; ') + '. Dat traject wordt als stippellijn getekend; op de laptop kun je het later opnieuw laten berekenen.'));
+    notice('ok', parts);
+    $('ns-name').value = ''; $('ns-name').dataset.auto = '';
+    $('place-q').value = ''; $('places').hidden = true; place = null;
+    toggleNewStop(false);
+    await mcp.invalidate(SERVER, 'reis_lezen').catch(() => {});
+    await openTrip(trip.slug, id, false);
+    $('step-post').scrollIntoView?.({ block: 'start', behavior: 'smooth' });
+  } catch (err) {
+    $('ns-status').textContent = 'Toevoegen lukte niet (' + (err?.code || 'fout') + '); zie de melding bovenaan.';
+    explain(err, { isWrite: true, tool: 'stop_toevoegen', retry: () => openTrip(trip.slug) });
+  } finally {
+    adding = false; updateNewStop();
+  }
+}
+
+$('new-stop').addEventListener('click', () => toggleNewStop($('newstop').hidden));
+$('ns-cancel').addEventListener('click', () => toggleNewStop(false));
+$('place-search').addEventListener('click', searchPlace);
+$('place-q').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); searchPlace(); } });
+$('ns-name').addEventListener('input', () => { $('ns-name').dataset.auto = ''; updateNewStop(); });
+$('ns-date').addEventListener('input', updateNewStop);
+$('ns-add').addEventListener('click', addStop);
+
+// ---------- dicteren (optioneel) ----------
+let partialBase = null;
+function setupDictation(d) {
+  if (!d) return;
+  dictation = d;
+  const mic = $('mic');
+  mic.hidden = false;
+  d.onPartial(({ text }) => {
+    const ta = $('text');
+    if (partialBase === null) partialBase = ta.value;
+    ta.value = joinText(partialBase, text);
+  });
+  d.onFinal(({ text }) => {
+    const ta = $('text');
+    ta.value = joinText(partialBase ?? ta.value, text);
+    partialBase = null;
+    update(); saveDraft();
+  });
+  d.onState(({ state, reason }) => {
+    const on = state === 'listening' || state === 'starting';
+    mic.setAttribute('aria-pressed', String(on));
+    mic.textContent = on ? 'Stop dicteren' : 'Dicteren';
+    if (state === 'idle') {
+      partialBase = null;
+      if (reason === 'not_granted') mic.hidden = true;
+    }
+  });
+  mic.addEventListener('click', () => {
+    if (d.active()) { d.stop().catch(() => {}); return; }
+    d.start({ language: 'nl' }).catch((e) => {
+      if (e?.code === 'not_granted' || e?.code === 'unavailable') mic.hidden = true;
+    });
+  });
+}
+function joinText(base, add) {
+  if (!add) return base;
+  if (!base) return add;
+  return base + (/\s$/.test(base) ? '' : ' ') + add;
+}
+
+// ---------- start ----------
+$('trip').addEventListener('change', (e) => { toggleNewStop(false); saveDraft(); openTrip(e.target.value); });
+for (const id of ['title', 'date', 'text']) $(id).addEventListener('input', () => { update(); saveDraft(); });
+$('save').addEventListener('click', save);
+$('connect').addEventListener('click', loadTrips);
+update();
+
+(async () => {
+  const c = window.claude;
+  if (!c?.use) {
+    $('trip').replaceChildren(new Option('Niet beschikbaar'));
+    notice('err', [p('Open deze pagina in claude.ai: alleen daar kan hij de blog-connector gebruiken.')]);
+    return;
+  }
+  c.use('dictation').then(setupDictation).catch(() => {});
+  mcp = await c.use('mcp');
+  if (!mcp) {
+    $('trip').replaceChildren(new Option('Niet beschikbaar'));
+    notice('err', [p('In deze weergave kan de pagina geen connectors gebruiken. Open hem in claude.ai in de browser of de desktop-app, ingelogd met het account waarin de connector ', code(SERVER), ' staat.')]);
+    return;
+  }
+  // Al toestemming gegeven? Dan meteen laden; anders eerst een knop (de eerste aanroep vraagt toestemming).
+  const perms = await c.use('permissions');
+  const state = perms ? await perms.state('mcp:' + SERVER).catch(() => 'unavailable') : 'prompt';
+  if (state === 'granted') loadTrips();
+  else {
+    $('trip').replaceChildren(new Option('Klik op Reizen laden'));
+    $('trip-hint').textContent = '';
+    $('connect-actions').hidden = false;
+  }
+})();
+</script>
