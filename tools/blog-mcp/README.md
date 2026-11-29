@@ -4,7 +4,7 @@ Een Cloudflare Worker op `https://blog.rondjewereld.nl` die als **connector** (M
 
 - Opslaan = een commit op `main` via de GitHub API. GitHub Actions bouwt en publiceert de site daarna zoals altijd.
 - Schrijft in alle reizen; wat in een gepubliceerde reis komt, staat na de build (± 1–2 min) online. Terug naar alleen concept-reizen: `ONLY_DRAFTS = "true"` in `wrangler.toml` en opnieuw deployen.
-- Tools: `reizen_lijst`, `reis_lezen`, `tekst_toevoegen` (zet `**titel** · dag maand` + tekst onder aan de stop), `plaats_zoeken` (OpenStreetMap/Nominatim) en `stop_toevoegen` (op datum ingevoegd; trajecten opnieuw via `scripts/routing.mjs`, die wrangler meebundelt). Fietstochten (eigen GPS-spoor) en foto's blijven voor de editor op de laptop.
+- Tools: `reizen_lijst`, `reis_lezen`, `tekst_toevoegen` (zet `**titel** · dag maand` + tekst onder aan de stop), `berichten_lezen` en `bericht_wijzigen` (één bericht aanpassen; `posts.js` splitst de stoptekst verliesvrij in notities en berichten), `plaats_zoeken` (OpenStreetMap/Nominatim) en `stop_toevoegen` (op datum ingevoegd; trajecten opnieuw via `scripts/routing.mjs`, die wrangler meebundelt). Fietstochten (eigen GPS-spoor) en foto's blijven voor de editor op de laptop.
 - Bloggen-scherm: `artifact/bloggen.html`, gepubliceerd als Claude Artifact (https://claude.ai/artifact/VveFKMgYzS9dxY7T6sohnj); roept de connector aan onder de naam **Rondjewereld mcp**, dus zo moet hij in claude.ai heten.
 - Inloggen: OAuth met een eigen inlogpagina (naam + wachtwoord `BLOG_PASSWORD`). De naam komt in het commitbericht: `Blog via Claude (<naam>): …`.
 - De bedieningsapp doet nu eerst `git pull --rebase --autostash`, bij "Starten" en vóór het pushen, zodat online berichten niet botsen met lokaal werk.

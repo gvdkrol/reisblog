@@ -84,6 +84,10 @@ select:focus, input:focus, textarea:focus { outline: 2px solid var(--sign); bord
 .preview { font: 500 0.85rem var(--mono); color: var(--muted); background: var(--board); border: 1px dashed var(--line); padding: 8px 12px; border-radius: 3px; overflow-wrap: anywhere; }
 .preview b { color: var(--text); }
 
+.edit-note { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; border: 1px solid var(--sign); border-radius: 3px; padding: 10px 12px; background: var(--board); }
+.edit-note span { font: 600 0.95rem var(--font); flex: 1; min-width: 0; }
+.edit-note .btn { padding: 8px 14px; font-size: 0.95rem; }
+#posts .board-row .type { color: var(--sign); border-color: var(--sign); }
 .live-note { font: 600 0.85rem var(--font); color: var(--sign-ink); background: var(--sign); padding: 8px 12px; border-radius: 3px; }
 
 /* knoppen */
@@ -186,6 +190,14 @@ button.btn.mic[aria-pressed="true"] { background: var(--err); color: var(--sign-
 
   <section class="step" id="step-post" aria-disabled="true">
     <div class="step-head"><span class="nr">3</span><h2>Bericht</h2><span class="hint" id="post-hint"></span></div>
+    <div class="field" id="posts-wrap" hidden>
+      <label>Berichten bij deze stop · klik om te bewerken</label>
+      <div class="board" id="posts"></div>
+    </div>
+    <div class="edit-note" id="edit-note" hidden>
+      <span id="edit-label"></span>
+      <button class="btn" id="edit-cancel" type="button">Stoppen met bewerken</button>
+    </div>
     <div class="row2">
       <div class="field"><label for="title">Titel</label><input id="title" maxlength="120" placeholder="Bijv. Langs de Elbe naar Dresden"></div>
       <div class="field"><label for="date">Datum</label><input id="date" type="date"></div>
@@ -227,7 +239,7 @@ const store = {
 };
 const DRAFT = 'bloggen-concept';
 function saveDraft() {
-  store.set(DRAFT, { trip: trip?.slug, stop: stopId, title: $('title').value, date: $('date').value, text: $('text').value });
+  store.set(DRAFT, { trip: trip?.slug, stop: stopId, title: $('title').value, date: $('date').value, text: $('text').value, edit: editing });
 }
 
 // ---------- meldingen ----------
@@ -333,6 +345,8 @@ function renderTrips() {
 
 async function openTrip(slug, keepStop, fromDraft = true) {
   trip = null; stopId = null;
+  $('posts-wrap').hidden = true;
+  if (!keepStop && editing) { editing = null; $('title').value = ''; $('text').value = ''; showEditNote(); }
   $('step-stop').setAttribute('aria-disabled', slug ? 'false' : 'true');
   setPostEnabled(false);
   if (!slug) { $('stops').replaceChildren(emptyRow('Kies eerst een reis.')); return; }
@@ -383,14 +397,91 @@ function selectStop(id, fromDraft) {
   $('post-hint').textContent = 'bij ' + (s?.naam || id);
   const draft = store.get(DRAFT);
   if (fromDraft && draft) {
+    editing = draft.stop === id && draft.edit ? draft.edit : null;
     $('title').value = draft.title || '';
     $('date').value = draft.date || s?.datum || '';
     $('text').value = draft.text || '';
-  } else if (s?.datum && (!$('date').value || !$('text').value.trim())) {
-    $('date').value = s.datum;
+  } else {
+    if (editing) { // bewerken hoort bij één stop
+      editing = null;
+      $('title').value = ''; $('text').value = '';
+    }
+    if (s?.datum && (!$('date').value || !$('text').value.trim())) $('date').value = s.datum;
   }
+  showEditNote();
   update();
   saveDraft();
+  loadPosts();
+}
+
+// ---------- bestaande berichten ----------
+let posts = [];
+let editing = null; // { nr, oldTitle, iso, stop }
+const MONTHS = ['januari', 'februari', 'maart', 'april', 'mei', 'juni', 'juli', 'augustus', 'september', 'oktober', 'november', 'december'];
+const pad = (n) => String(n).padStart(2, '0');
+
+// "12 april" + jaar van de stop → "2016-04-12" (leeg als de datum niet te lezen is)
+function labelToIso(label, stopIso) {
+  const m = /(\d{1,2})\s+([a-z]+)(?:\s+(\d{4}))?/i.exec(label || '');
+  const mi = m ? MONTHS.indexOf(m[2].toLowerCase()) : -1;
+  if (mi < 0) return '';
+  const year = m[3] || (stopIso || '').slice(0, 4) || String(new Date().getFullYear());
+  return `${year}-${pad(mi + 1)}-${pad(Number(m[1]))}`;
+}
+
+async function loadPosts() {
+  if (!trip || !stopId) return;
+  const forStop = stopId;
+  $('posts-wrap').hidden = false;
+  $('posts').replaceChildren(emptyRow('Berichten laden…'));
+  try {
+    const r = await call('berichten_lezen', { reis: trip.slug, stop: forStop }, { cache: { refresh: true } });
+    if (forStop !== stopId) return; // intussen een andere stop gekozen
+    posts = Array.isArray(r?.berichten) ? r.berichten : [];
+    renderPosts();
+  } catch (err) {
+    $('posts').replaceChildren(emptyRow('De berichten konden niet worden geladen.'));
+    explain(err, { tool: 'berichten_lezen', retry: loadPosts });
+  }
+}
+
+function renderPosts() {
+  if (!posts.length) { $('posts').replaceChildren(emptyRow('Nog geen berichten bij deze stop. Schrijf hieronder het eerste.')); return; }
+  $('posts').replaceChildren(...posts.map((bp) => {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'board-row';
+    b.setAttribute('aria-pressed', String(editing?.nr === bp.nr));
+    const when = document.createElement('span'); when.className = 'when'; when.textContent = bp.datum || '—';
+    const name = document.createElement('span'); name.className = 'name'; name.textContent = bp.titel;
+    const ex = document.createElement('span'); ex.className = 'excerpt'; ex.textContent = (bp.tekst || '').replace(/\s+/g, ' ');
+    name.append(ex);
+    const act = document.createElement('span'); act.className = 'type'; act.textContent = editing?.nr === bp.nr ? 'bezig' : 'bewerken';
+    b.append(when, name, act);
+    b.addEventListener('click', () => startEdit(bp));
+    return b;
+  }));
+}
+
+function startEdit(bp) {
+  const s = trip.stops.find((x) => x.id === stopId);
+  editing = { nr: bp.nr, oldTitle: bp.titel, iso: labelToIso(bp.datum, s?.datum), stop: stopId };
+  $('title').value = bp.titel;
+  $('date').value = editing.iso;
+  $('text').value = bp.tekst;
+  showEditNote(); renderPosts(); update(); saveDraft();
+  $('title').scrollIntoView?.({ block: 'center', behavior: 'smooth' });
+}
+
+function stopEdit() {
+  editing = null;
+  const s = trip?.stops.find((x) => x.id === stopId);
+  $('title').value = ''; $('text').value = ''; $('date').value = s?.datum || '';
+  showEditNote(); renderPosts(); update(); saveDraft();
+}
+
+function showEditNote() {
+  $('edit-note').hidden = !editing;
+  if (editing) $('edit-label').textContent = 'Je bewerkt bericht ' + editing.nr + ': ' + editing.oldTitle + '. Opslaan vervangt dit bericht.';
 }
 
 function setPostEnabled(on) {
@@ -412,28 +503,38 @@ function update() {
   $('save').disabled = saving || !stopId || !title || !date || !text || text.length > MAX_TEXT;
   const live = !!trip && !trip.concept;
   $('live-note').hidden = !live || !stopId;
-  $('save').textContent = live ? 'Opslaan en publiceren' : 'Opslaan in de reis';
+  $('save').textContent = editing
+    ? (live ? 'Wijziging publiceren' : 'Wijziging opslaan')
+    : (live ? 'Opslaan en publiceren' : 'Opslaan in de reis');
   $('ns-add').textContent = live ? 'Stop toevoegen (online)' : 'Stop toevoegen';
 }
 
 async function save() {
   if ($('save').disabled) return;
   const s = trip.stops.find((x) => x.id === stopId);
-  const input = { reis: trip.slug, stop: stopId, titel: $('title').value.trim(), datum: $('date').value, tekst: $('text').value.trim() };
+  const wasEdit = editing;
+  const input = { reis: trip.slug, stop: stopId, titel: $('title').value.trim(), tekst: $('text').value.trim() };
+  if (wasEdit) {
+    Object.assign(input, { nr: wasEdit.nr, oude_titel: wasEdit.oldTitle });
+    if ($('date').value && $('date').value !== wasEdit.iso) input.datum = $('date').value; // anders blijft de datum
+  } else {
+    input.datum = $('date').value;
+  }
   saving = true; update();
   $('save-status').textContent = 'Opslaan…';
   try {
-    await call('tekst_toevoegen', input);
+    await call(wasEdit ? 'bericht_wijzigen' : 'tekst_toevoegen', input);
     $('save-status').textContent = '';
-    notice('ok', [p('Opgeslagen bij ', code(s?.naam || stopId), trip.concept ? '. Concept-reizen blijven verborgen tot je het concept uitzet.' : '. Het staat binnen een paar minuten online op rondjewereld.nl.')]);
+    editing = null; showEditNote();
+    notice('ok', [p(wasEdit ? 'Bericht gewijzigd bij ' : 'Opgeslagen bij ', code(s?.naam || stopId), trip.concept ? '. Concept-reizen blijven verborgen tot je het concept uitzet.' : '. Het staat binnen een paar minuten online op rondjewereld.nl.')]);
     $('title').value = ''; $('text').value = '';
     store.del(DRAFT);
     saveDraft();
     await mcp.invalidate(SERVER, 'reis_lezen').catch(() => {});
     openTrip(trip.slug, stopId);
   } catch (err) {
-    $('save-status').textContent = '';
-    explain(err, { isWrite: true, retry: () => openTrip(trip.slug, stopId) });
+    $('save-status').textContent = 'Opslaan lukte niet (' + (err?.code || 'fout') + '); zie de melding bovenaan.';
+    explain(err, { isWrite: true, tool: wasEdit ? 'bericht_wijzigen' : 'tekst_toevoegen', retry: () => openTrip(trip.slug, stopId) });
   } finally {
     saving = false; update();
   }
@@ -594,6 +695,7 @@ function joinText(base, add) {
 $('trip').addEventListener('change', (e) => { toggleNewStop(false); saveDraft(); openTrip(e.target.value); });
 for (const id of ['title', 'date', 'text']) $(id).addEventListener('input', () => { update(); saveDraft(); });
 $('save').addEventListener('click', save);
+$('edit-cancel').addEventListener('click', stopEdit);
 $('connect').addEventListener('click', loadTrips);
 update();
 

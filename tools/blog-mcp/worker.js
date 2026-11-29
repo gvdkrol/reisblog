@@ -14,6 +14,7 @@ import { OAuthProvider, AuthorizationError, CimdFetchError } from '@cloudflare/w
 // Dezelfde regels als de editor: routes per traject (OSRM, met cache op key) en stop-id's.
 import { routeLegs } from '../../scripts/routing.mjs';
 import { slugify } from '../../src/slugify.js';
+import { splitPosts, joinPosts, renderPost } from './posts.js';
 
 const API = 'https://api.github.com';
 const TRIPS = 'content/trips';
@@ -151,6 +152,41 @@ const TOOLS = [
     annotations: { readOnlyHint: false, destructiveHint: false, title: 'Blogbericht toevoegen' },
   },
   {
+    name: 'berichten_lezen',
+    description:
+      'De volledige tekst van één stop, opgesplitst in eigen notities en de blogberichten (genummerd, met titel, datum en tekst). Gebruik dit vóór bericht_wijzigen.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        reis: { type: 'string', description: 'slug van de reis' },
+        stop: { type: 'string', description: 'id van de stop' },
+      },
+      required: ['reis', 'stop'],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true, title: 'Berichten lezen' },
+  },
+  {
+    name: 'bericht_wijzigen',
+    description:
+      'Wijzigt één bestaand blogbericht van een stop (titel, tekst en eventueel datum); de rest van de stoptekst blijft precies zoals hij was. Wordt meteen opgeslagen; bij een gepubliceerde reis staat het binnen een paar minuten online. Lees eerst berichten_lezen en laat de gebruiker de nieuwe tekst bevestigen.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        reis: { type: 'string', description: 'slug van de reis' },
+        stop: { type: 'string', description: 'id van de stop' },
+        nr: { type: 'integer', minimum: 1, description: 'nummer van het bericht uit berichten_lezen' },
+        oude_titel: { type: 'string', description: 'de huidige titel van dat bericht (controle dat het het juiste bericht is)' },
+        titel: { type: 'string', description: 'nieuwe titel (of dezelfde)' },
+        tekst: { type: 'string', description: 'nieuwe tekst van het bericht (Markdown), zonder de kopregel' },
+        datum: { type: 'string', description: 'optioneel: nieuwe datum JJJJ-MM-DD; weglaten = datum blijft' },
+      },
+      required: ['reis', 'stop', 'nr', 'oude_titel', 'titel', 'tekst'],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: true, title: 'Blogbericht wijzigen' },
+  },
+  {
     name: 'plaats_zoeken',
     description:
       'Zoekt een plaats, camping, hotel of bezienswaardigheid op (OpenStreetMap) en geeft max. 6 kandidaten met naam, omschrijving en coördinaten. Gebruik dit vóór stop_toevoegen en laat de gebruiker de juiste kiezen.',
@@ -252,6 +288,52 @@ async function callTool(name, args, env, props) {
     );
   }
 
+  if (name === 'berichten_lezen') {
+    const { trip } = await readTrip(env, args.reis);
+    const s = (trip.stops || []).find((x) => x.id === args.stop);
+    if (!s) throw new Error(`Stop "${args.stop}" bestaat niet in deze reis. Vraag eerst reis_lezen op.`);
+    const { notes, posts } = splitPosts(s.text);
+    return {
+      reis: trip.title,
+      concept: !!trip.draft,
+      stop: { id: s.id, naam: s.name, datum: s.date },
+      notities: notes.trim(),
+      berichten: posts.map((p, i) => ({ nr: i + 1, titel: p.title, datum: p.date, tekst: p.body })),
+    };
+  }
+
+  if (name === 'bericht_wijzigen') {
+    const { reis, stop, nr, oude_titel, datum } = args;
+    const title = String(args.titel || '').replace(/[\r\n*]+/g, ' ').trim();
+    const body = String(args.tekst || '').replace(/\r\n/g, '\n').trim();
+    if (!title || !body) throw new Error('titel en tekst zijn verplicht.');
+    if (body.length > MAX_TEXT) throw new Error(`De tekst is te lang (max. ${MAX_TEXT} tekens).`);
+    if (datum != null && datum !== '' && (!/^\d{4}-\d{2}-\d{2}$/.test(datum) || isNaN(Date.parse(datum)))) throw new Error('datum moet JJJJ-MM-DD zijn.');
+    const who = String(props?.naam || 'onbekend').slice(0, 40);
+    return updateTrip(
+      env,
+      reis,
+      (trip) => {
+        if (!trip.draft && env.ONLY_DRAFTS !== 'false') {
+          throw new Error(`"${trip.title}" is geen concept-reis; de connector staat zo ingesteld dat hij alleen in concept-reizen schrijft (ONLY_DRAFTS).`);
+        }
+        const s = (trip.stops || []).find((x) => x.id === stop);
+        if (!s) throw new Error(`Stop "${stop}" bestaat niet in deze reis.`);
+        const split = splitPosts(s.text);
+        const old = split.posts[Number(nr) - 1];
+        if (!old) throw new Error(`Bericht ${nr} bestaat niet bij deze stop (er zijn er ${split.posts.length}).`);
+        if (old.title !== String(oude_titel || '').trim()) {
+          throw new Error(`Bericht ${nr} heet nu "${old.title}", niet "${oude_titel}". De tekst is intussen gewijzigd: lees de berichten opnieuw.`);
+        }
+        const date = datum ? dayMonth.format(new Date(datum)) : old.date;
+        old.raw = renderPost(old, { title, date, body });
+        s.text = joinPosts(split);
+        return { opgeslagen: true, reis: trip.title, concept: !!trip.draft, stop: s.name, nr: Number(nr), kopregel: `**${title}** · ${date}` };
+      },
+      `Blog gewijzigd via Claude (${who}): ${title} — ${reis}`,
+    );
+  }
+
   if (name === 'plaats_zoeken') {
     const q = String(args.zoek || '').trim().slice(0, 200);
     if (!q) throw new Error('Geef op wat je zoekt.');
@@ -334,9 +416,9 @@ async function handleRpc(msg, env, props) {
       return reply({
         protocolVersion: asked && asked >= KNOWN_VERSIONS[0] ? asked : KNOWN_VERSIONS.at(-1),
         capabilities: { tools: { listChanged: false } },
-        serverInfo: { name: 'rondjewereld-blog', title: 'Rondjewereld reisblog', version: '0.3.0' },
+        serverInfo: { name: 'rondjewereld-blog', title: 'Rondjewereld reisblog', version: '0.4.0' },
         instructions:
-          'Hiermee schrijf je blogberichten in het reisblog van rondjewereld.nl. Werkwijze: reizen_lijst → reis_lezen → kies de stop op de juiste datum → laat de gebruiker titel en tekst bevestigen → tekst_toevoegen. Bestaat de plek nog niet: plaats_zoeken → laat de gebruiker de juiste kandidaat en het type (camping, hotel, bezienswaardigheid …) kiezen → stop_toevoegen → daarna tekst_toevoegen bij het nieuwe id. Bij een gepubliceerde reis (concept: false) komt alles binnen een paar minuten online: laat de gebruiker altijd eerst de tekst bevestigen. Schrijf in het Nederlands, in de stijl van de gebruiker; verzin geen feiten.',
+          'Hiermee schrijf je blogberichten in het reisblog van rondjewereld.nl. Werkwijze: reizen_lijst → reis_lezen → kies de stop op de juiste datum → laat de gebruiker titel en tekst bevestigen → tekst_toevoegen. Een bestaand bericht aanpassen: berichten_lezen → laat de gebruiker de nieuwe tekst bevestigen → bericht_wijzigen. Bestaat de plek nog niet: plaats_zoeken → laat de gebruiker de juiste kandidaat en het type (camping, hotel, bezienswaardigheid …) kiezen → stop_toevoegen → daarna tekst_toevoegen bij het nieuwe id. Bij een gepubliceerde reis (concept: false) komt alles binnen een paar minuten online: laat de gebruiker altijd eerst de tekst bevestigen. Schrijf in het Nederlands, in de stijl van de gebruiker; verzin geen feiten.',
       });
     }
     case 'ping':
