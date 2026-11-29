@@ -24,7 +24,28 @@
       "type": "hotel",
       "text": "**Hallo mensen hier een bericht** · 30 november\n\nHallo, dit is het eerste bericht van ons en hierbij hebben we ons nieuwe blog. in gebruik genomen. Lees mee en dat is het maar weer eventjes. Tot ziens.",
       "photos": []
+    },
+    {
+      "id": "winterswijk",
+      "name": "Winterswijk",
+      "lat": 51.96802,
+      "lng": 6.73787,
+      "date": "2026-11-30",
+      "type": "camping",
+      "text": "",
+      "photos": []
     }
   ],
-  "legs": []
+  "legs": [
+    {
+      "from": "utrecht",
+      "to": "amersfoort",
+      "key": "52.0907,5.1214;52.1561,5.3878"
+    },
+    {
+      "from": "amersfoort",
+      "to": "winterswijk",
+      "key": "52.1561,5.3878;51.96802,6.73787"
+    }
+  ]
 }
