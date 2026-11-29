@@ -1,0 +1,30 @@
+# Blog-connector (MCP) voor Claude: zie README.md in deze map.
+# Publiceren: npx wrangler deploy (in deze map). Lokaal testen: npx wrangler dev
+name = "rondjewereld-blog-mcp"
+main = "worker.js"
+compatibility_date = "2026-09-01"
+# nodig voor Client ID Metadata Documents (de OAuth-bibliotheek haalt die op)
+compatibility_flags = ["global_fetch_strictly_public"]
+workers_dev = false
+routes = [{ pattern = "blog.rondjewereld.nl", custom_domain = true }]
+
+[vars]
+BASE_URL = "https://blog.rondjewereld.nl"
+REPO = "gvdkrol/reisblog"
+BRANCH = "main"
+# proef: alleen schrijven in concept-reizen (draft: true)
+ONLY_DRAFTS = "true"
+
+# opslag van de OAuth-gegevens (tokens alleen als hash)
+[[kv_namespaces]]
+binding = "OAUTH_KV"
+
+# max. 5 inlogpogingen per minuut per IP
+[[ratelimits]]
+name = "LIMIT"
+namespace_id = "1003"
+simple = { limit = 5, period = 60 }
+
+# Geheimen (niet in dit bestand, de repo is openbaar), via npx wrangler secret put <NAAM>:
+#   GITHUB_TOKEN   fine-grained token: alleen repo gvdkrol/reisblog, Contents: Read and write
+#   BLOG_PASSWORD  wachtwoord voor de inlogpagina (voor jou en je vrouw)

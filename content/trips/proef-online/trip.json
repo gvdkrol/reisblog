@@ -1,0 +1,30 @@
+{
+  "title": "Proef online bloggen",
+  "slug": "proef-online",
+  "summary": "Testreis voor de blog-connector in Claude. Mag na de proef weg.",
+  "draft": true,
+  "profile": "driving",
+  "stops": [
+    {
+      "id": "utrecht",
+      "name": "Utrecht",
+      "lat": 52.0907,
+      "lng": 5.1214,
+      "date": "2026-11-29",
+      "type": "bezienswaardigheid",
+      "text": "",
+      "photos": []
+    },
+    {
+      "id": "amersfoort",
+      "name": "Amersfoort",
+      "lat": 52.1561,
+      "lng": 5.3878,
+      "date": "2026-11-30",
+      "type": "hotel",
+      "text": "",
+      "photos": []
+    }
+  ],
+  "legs": []
+}

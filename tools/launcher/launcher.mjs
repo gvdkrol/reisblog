@@ -75,11 +75,25 @@ async function pidsOnPort(port) {
   return [...pids].filter((p) => p && p !== '0');
 }
 
+// Online gemaakte blogberichten (connector in tools/blog-mcp) staan als commits op GitHub.
+// Haal die eerst op, zodat lokaal werk erop voortbouwt. Lokale wijzigingen blijven staan (autostash).
+async function pullOnline() {
+  addLog('Online wijzigingen ophalen (git pull)…');
+  const pull = await run('git', ['pull', '--rebase', '--autostash'], { timeout: 180000 });
+  addLog(pull.out);
+  if (!pull.ok) {
+    await run('git', ['rebase', '--abort']);
+    addLog('Ophalen mislukt; er is niets veranderd. Los dit op voordat je commit (vraag Claude).');
+  }
+  return pull.ok;
+}
+
 // ---------- dev-server ----------
 let devProcess = null;
 
 async function startDev() {
   if (await devRunning()) return { ok: true, message: 'De dev-omgeving draaide al.' };
+  await pullOnline();
   addLog('Dev-omgeving starten…');
   devProcess = spawn(`npm run dev -- --port ${DEV_PORT} --strictPort`, { cwd: ROOT, shell: true, windowsHide: true });
   devProcess.stdout.on('data', addLog);
@@ -176,6 +190,10 @@ async function commitAndPush(message) {
     if (!commit.ok) return { ok: false, message: 'Committen mislukt; kijk in het logboek.' };
   } else if (!status.unpushed) {
     return { ok: true, message: 'Er was niets te committen of te pushen.' };
+  }
+
+  if (!(await pullOnline())) {
+    return { ok: false, message: 'Online wijzigingen ophalen mislukt (conflict?); je commit staat lokaal, er is niets gepusht.' };
   }
 
   addLog('Pushen naar GitHub…');

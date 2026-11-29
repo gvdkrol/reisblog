@@ -1,0 +1,391 @@
+// Blog-connector voor rondjewereld.nl: een MCP-server die Claude (claude.ai) gebruikt om
+// blogberichten aan een reis toe te voegen. Opslaan = een commit op GitHub; GitHub Actions
+// bouwt en publiceert de site daarna zoals altijd.
+//
+// Proefversie: alleen lezen, plus tekst toevoegen aan een stop van een concept-reis
+// (draft: true). Gepubliceerde reizen blijven onaangeroerd.
+//
+// Inloggen gaat via OAuth (de connector in claude.ai): een eigen inlogpagina met het
+// wachtwoord BLOG_PASSWORD. Geheimen (niet in de repo, via npx wrangler secret put):
+//   GITHUB_TOKEN    fine-grained token, alleen repo gvdkrol/reisblog, Contents: Read and write
+//   BLOG_PASSWORD   wachtwoord voor de inlogpagina
+
+import { OAuthProvider, AuthorizationError, CimdFetchError } from '@cloudflare/workers-oauth-provider';
+
+const API = 'https://api.github.com';
+const TRIPS = 'content/trips';
+const MAX_TEXT = 20000;
+
+// ---------- hulpfuncties ----------
+const escape = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+
+function b64ToText(b64) {
+  const bin = atob(b64.replace(/\s/g, ''));
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return new TextDecoder().decode(bytes);
+}
+
+function textToB64(text) {
+  const bytes = new TextEncoder().encode(text);
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+
+const dayMonth = new Intl.DateTimeFormat('nl-NL', { day: 'numeric', month: 'long', timeZone: 'UTC' });
+
+function safeEqual(a, b) {
+  const x = new TextEncoder().encode(String(a));
+  const y = new TextEncoder().encode(String(b));
+  let diff = x.length ^ y.length;
+  for (let i = 0; i < Math.max(x.length, y.length); i++) diff |= (x[i] ?? 0) ^ (y[i] ?? 0);
+  return diff === 0;
+}
+
+// ---------- GitHub ----------
+function gh(env, path, init = {}) {
+  return fetch(`${API}/repos/${env.REPO}${path}`, {
+    ...init,
+    headers: {
+      ...(env.GITHUB_TOKEN ? { Authorization: `Bearer ${env.GITHUB_TOKEN}` } : {}),
+      'User-Agent': 'rondjewereld-blog-mcp',
+      'X-GitHub-Api-Version': '2022-11-28',
+      Accept: 'application/vnd.github+json',
+      ...(init.headers || {}),
+    },
+  });
+}
+
+async function ghError(res, what) {
+  const body = await res.text().catch(() => '');
+  return new Error(`GitHub gaf een fout bij ${what} (${res.status}): ${body.slice(0, 200)}`);
+}
+
+// Een bestand lezen met zijn sha (nodig om veilig terug te schrijven).
+async function readFile(env, path) {
+  const ref = `?ref=${encodeURIComponent(env.BRANCH)}`;
+  const res = await gh(env, `/contents/${path}${ref}`);
+  if (res.status === 404) return null;
+  if (!res.ok) throw await ghError(res, `lezen van ${path}`);
+  const meta = await res.json();
+  if (meta.encoding === 'base64' && meta.content) return { sha: meta.sha, text: b64ToText(meta.content) };
+  // groter dan 1 MB: inhoud apart ophalen
+  const raw = await gh(env, `/contents/${path}${ref}`, { headers: { Accept: 'application/vnd.github.raw+json' } });
+  if (!raw.ok) throw await ghError(raw, `lezen van ${path}`);
+  return { sha: meta.sha, text: await raw.text() };
+}
+
+async function writeFile(env, path, text, sha, message) {
+  return gh(env, `/contents/${path}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ message, content: textToB64(text), sha, branch: env.BRANCH }),
+  });
+}
+
+const validSlug = (s) => typeof s === 'string' && /^[a-z0-9-]{1,80}$/.test(s);
+
+async function readTrip(env, slug) {
+  if (!validSlug(slug)) throw new Error(`Ongeldige reis: ${slug}`);
+  const file = await readFile(env, `${TRIPS}/${slug}/trip.json`);
+  if (!file) throw new Error(`Reis "${slug}" bestaat niet. Vraag eerst reizen_lijst op.`);
+  return { sha: file.sha, trip: JSON.parse(file.text) };
+}
+
+// Trip lezen, aanpassen en terugschrijven; bij een gelijktijdige wijziging opnieuw.
+async function updateTrip(env, slug, change, message) {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const { sha, trip } = await readTrip(env, slug);
+    const result = change(trip);
+    const res = await writeFile(env, `${TRIPS}/${slug}/trip.json`, JSON.stringify(trip, null, 2) + '\n', sha, message);
+    if (res.ok) return result;
+    if (res.status !== 409 && res.status !== 422) throw await ghError(res, 'opslaan');
+  }
+  throw new Error('Opslaan lukte niet: de reis werd tegelijk ergens anders gewijzigd. Probeer het nog eens.');
+}
+
+// ---------- tools ----------
+const TOOLS = [
+  {
+    name: 'reizen_lijst',
+    description:
+      'Alle reizen van het reisblog rondjewereld.nl: slug, titel en of het een concept is (draft). In deze proef kan alleen aan concept-reizen tekst worden toegevoegd.',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+    annotations: { readOnlyHint: true, title: 'Reizen opvragen' },
+  },
+  {
+    name: 'reis_lezen',
+    description:
+      'De stops van één reis, in volgorde: id, naam, datum, type en het begin van de tekst. Gebruik dit om de stop te vinden waar een blogbericht bij hoort.',
+    inputSchema: {
+      type: 'object',
+      properties: { reis: { type: 'string', description: 'slug van de reis, uit reizen_lijst' } },
+      required: ['reis'],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true, title: 'Reis lezen' },
+  },
+  {
+    name: 'tekst_toevoegen',
+    description:
+      'Voegt een blogbericht toe onder aan de tekst van een stop, als "**titel** · dag maand" met daaronder de tekst (Markdown, alinea\'s gescheiden door een lege regel). Wordt meteen opgeslagen (commit op GitHub); de site wordt daarna binnen een paar minuten bijgewerkt. Alleen voor concept-reizen. Vraag de gebruiker de tekst te bevestigen voordat je dit aanroept.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        reis: { type: 'string', description: 'slug van de reis' },
+        stop: { type: 'string', description: 'id van de stop, uit reis_lezen' },
+        titel: { type: 'string', description: 'titel van het bericht' },
+        datum: { type: 'string', description: 'datum van het bericht, JJJJ-MM-DD' },
+        tekst: { type: 'string', description: 'de tekst van het bericht (Markdown)' },
+      },
+      required: ['reis', 'stop', 'titel', 'datum', 'tekst'],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, title: 'Blogbericht toevoegen' },
+  },
+];
+
+async function listTrips(env) {
+  const res = await gh(env, `/contents/${TRIPS}?ref=${encodeURIComponent(env.BRANCH)}`);
+  if (!res.ok) throw await ghError(res, 'opvragen van de reizen');
+  const dirs = (await res.json()).filter((e) => e.type === 'dir').map((e) => e.name);
+  // Titel en concept staan bovenaan trip.json: lees alleen het begin (raw, via de CDN).
+  const rows = await Promise.all(
+    dirs.map(async (slug) => {
+      try {
+        const r = await fetch(`https://raw.githubusercontent.com/${env.REPO}/${env.BRANCH}/${TRIPS}/${slug}/trip.json`, {
+          headers: { Range: 'bytes=0-2047', 'User-Agent': 'rondjewereld-blog-mcp' },
+        });
+        const head = await r.text();
+        const title = /"title":\s*"((?:[^"\\]|\\.)*)"/.exec(head)?.[1];
+        const draft = /"draft":\s*true/.test(head);
+        return { slug, titel: title ? JSON.parse(`"${title}"`) : slug, concept: draft };
+      } catch {
+        return { slug, titel: slug, concept: null };
+      }
+    }),
+  );
+  return rows;
+}
+
+async function callTool(name, args, env, props) {
+  if (name === 'reizen_lijst') return listTrips(env);
+
+  if (name === 'reis_lezen') {
+    const { trip } = await readTrip(env, args.reis);
+    return {
+      slug: trip.slug,
+      titel: trip.title,
+      concept: !!trip.draft,
+      stops: (trip.stops || []).map((s) => ({
+        id: s.id,
+        naam: s.name,
+        datum: s.date,
+        type: s.type,
+        concept: s.draft || undefined,
+        tekst: (s.text || '').slice(0, 300) + ((s.text || '').length > 300 ? '…' : ''),
+      })),
+    };
+  }
+
+  if (name === 'tekst_toevoegen') {
+    const { reis, stop, titel, datum, tekst } = args;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(datum || '') || isNaN(Date.parse(datum))) throw new Error('datum moet JJJJ-MM-DD zijn.');
+    const title = String(titel || '').replace(/[\r\n*]+/g, ' ').trim();
+    const body = String(tekst || '').replace(/\r\n/g, '\n').trim();
+    if (!title || !body) throw new Error('titel en tekst zijn verplicht.');
+    if (body.length > MAX_TEXT) throw new Error(`De tekst is te lang (max. ${MAX_TEXT} tekens).`);
+    const who = String(props?.naam || 'onbekend').slice(0, 40);
+    return updateTrip(
+      env,
+      reis,
+      (trip) => {
+        if (!trip.draft && env.ONLY_DRAFTS !== 'false') {
+          throw new Error(`"${trip.title}" is geen concept-reis; in deze proef kan alleen aan concept-reizen worden geschreven.`);
+        }
+        const s = (trip.stops || []).find((x) => x.id === stop);
+        if (!s) throw new Error(`Stop "${stop}" bestaat niet in deze reis. Vraag eerst reis_lezen op.`);
+        const block = `**${title}** · ${dayMonth.format(new Date(datum))}\n\n${body}`;
+        s.text = s.text?.trim() ? `${s.text.trim()}\n\n${block}` : block;
+        return { opgeslagen: true, reis: trip.title, stop: s.name, toegevoegd: block };
+      },
+      `Blog via Claude (${who}): ${title} — ${reis}`,
+    );
+  }
+
+  throw new Error(`Onbekende tool: ${name}`);
+}
+
+// ---------- MCP (JSON-RPC via Streamable HTTP, zonder sessies) ----------
+const KNOWN_VERSIONS = ['2024-11-05', '2025-03-26', '2025-06-18', '2025-11-25'];
+
+async function handleRpc(msg, env, props) {
+  const { id, method, params } = msg || {};
+  const reply = (result) => ({ jsonrpc: '2.0', id, result });
+  const fail = (code, message) => ({ jsonrpc: '2.0', id: id ?? null, error: { code, message } });
+  if (!msg || msg.jsonrpc !== '2.0' || typeof method !== 'string') return fail(-32600, 'Invalid Request');
+  if (id === undefined) return null; // notificatie
+
+  switch (method) {
+    case 'initialize': {
+      const asked = params?.protocolVersion;
+      return reply({
+        protocolVersion: asked && asked >= KNOWN_VERSIONS[0] ? asked : KNOWN_VERSIONS.at(-1),
+        capabilities: { tools: { listChanged: false } },
+        serverInfo: { name: 'rondjewereld-blog', title: 'Rondjewereld reisblog', version: '0.1.0' },
+        instructions:
+          'Hiermee schrijf je blogberichten in het reisblog van rondjewereld.nl. Werkwijze: reizen_lijst → reis_lezen → kies de stop op de juiste datum → laat de gebruiker titel en tekst bevestigen → tekst_toevoegen. Schrijf in het Nederlands, in de stijl van de gebruiker; verzin geen feiten.',
+      });
+    }
+    case 'ping':
+      return reply({});
+    case 'tools/list':
+      return reply({ tools: TOOLS });
+    case 'tools/call': {
+      const name = params?.name;
+      if (!TOOLS.some((t) => t.name === name)) return fail(-32602, `Onbekende tool: ${name}`);
+      try {
+        const out = await callTool(name, params?.arguments || {}, env, props);
+        return reply({ content: [{ type: 'text', text: JSON.stringify(out, null, 2) }] });
+      } catch (e) {
+        return reply({ content: [{ type: 'text', text: String(e?.message || e) }], isError: true });
+      }
+    }
+    default:
+      return fail(-32601, `Method not found: ${method}`);
+  }
+}
+
+const mcpHandler = {
+  async fetch(request, env, ctx) {
+    if (request.method !== 'POST') {
+      return new Response('Method Not Allowed', { status: 405, headers: { Allow: 'POST' } });
+    }
+    let body;
+    try {
+      body = await request.json();
+    } catch {
+      return Response.json({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }, { status: 400 });
+    }
+    const batch = Array.isArray(body);
+    const replies = (await Promise.all((batch ? body : [body]).map((m) => handleRpc(m, env, ctx.props)))).filter(Boolean);
+    if (!replies.length) return new Response(null, { status: 202 });
+    return Response.json(batch ? replies : replies[0]);
+  },
+};
+
+// ---------- inlogpagina (/authorize) ----------
+function page(title, inner) {
+  return `<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${escape(title)}</title><style>
+body{margin:0;min-height:100vh;display:grid;place-items:center;background:#111317;color:#f3efe3;font:16px/1.5 system-ui,sans-serif}
+main{width:min(92vw,420px);background:#1b1e24;border:1px solid #2c313a;border-radius:10px;padding:28px}
+h1{margin:0 0 6px;font-size:20px;letter-spacing:.04em;text-transform:uppercase;color:#f5c542}
+p{color:#b9b4a6;margin:6px 0 16px}label{display:block;margin:12px 0 4px;font-size:14px;color:#d8d3c4}
+input{width:100%;box-sizing:border-box;padding:10px;border-radius:6px;border:1px solid #3a404b;background:#0e1014;color:#f3efe3;font-size:16px}
+.row{display:flex;gap:10px;margin-top:20px}button{flex:1;padding:11px;border-radius:6px;border:0;font-size:15px;cursor:pointer}
+.ok{background:#f5c542;color:#111;font-weight:600}.no{background:#2c313a;color:#f3efe3}.err{color:#ff8f7a}.warn{color:#f5c542}
+</style></head><body><main>${inner}</main></body></html>`;
+}
+
+function loginPage(details, handle, error = '') {
+  return page(
+    'Inloggen reisblog',
+    `<h1>Reisblog rondjewereld.nl</h1>
+<p><strong>${escape(details.clientName)}</strong> wil blogberichten schrijven in het reisblog.
+De toegang gaat naar <strong>${escape(details.redirectHost)}</strong>.</p>
+${details.redirectIsLoopback ? '<p class="warn">Let op: dit gaat naar een programma op je eigen computer. Ga alleen door als je dat net zelf hebt gestart.</p>' : ''}
+${error ? `<p class="err">${escape(error)}</p>` : ''}
+<form method="post">
+<input type="hidden" name="handle" value="${escape(handle)}">
+<label for="naam">Wie ben je?</label><input id="naam" name="naam" autocomplete="name" required maxlength="40">
+<label for="pw">Wachtwoord</label><input id="pw" name="wachtwoord" type="password" autocomplete="current-password" required>
+<div class="row"><button class="ok" name="decision" value="approve">Toestaan</button><button class="no" name="decision" value="deny" formnovalidate>Weigeren</button></div>
+</form>`,
+  );
+}
+
+const html = (body, status = 200, headers = new Headers()) => {
+  headers.set('Content-Type', 'text/html; charset=utf-8');
+  return new Response(body, { status, headers });
+};
+
+async function authorize(request, env) {
+  const oauth = env.OAUTH_PROVIDER;
+  try {
+    if (request.method === 'GET') {
+      const req = await oauth.parseAuthRequest(request);
+      const details = await oauth.describeConsent(req);
+      const consent = await oauth.beginConsent(req);
+      return html(loginPage(details, consent.handle), 200, consent.headers);
+    }
+    if (request.method !== 'POST') return new Response('Method Not Allowed', { status: 405 });
+
+    const form = await request.formData();
+    const handle = String(form.get('handle') || '');
+    if (form.get('decision') !== 'approve') {
+      const denied = await oauth.denyConsent(request, handle);
+      return new Response(null, { status: 302, headers: denied.headers });
+    }
+    const ip = request.headers.get('CF-Connecting-IP') || 'onbekend';
+    const { success } = env.LIMIT ? await env.LIMIT.limit({ key: ip }) : { success: true };
+    if (!success) return html(page('Even wachten', '<h1>Even wachten</h1><p>Te veel pogingen. Probeer het over een minuut opnieuw vanuit Claude.</p>'), 429);
+    if (!env.BLOG_PASSWORD || !safeEqual(form.get('wachtwoord') || '', env.BLOG_PASSWORD)) {
+      return html(page('Onjuist wachtwoord', '<h1>Onjuist wachtwoord</h1><p>Ga terug naar Claude en probeer opnieuw te verbinden.</p>'), 401);
+    }
+    const naam = String(form.get('naam') || '').trim().slice(0, 40) || 'onbekend';
+    const approved = await oauth.approveConsent(request, handle, { scope: ['blog'] });
+    const { redirectTo } = await oauth.completeAuthorization({
+      request: approved.request,
+      userId: naam.toLowerCase(),
+      metadata: { naam },
+      scope: approved.request.scope,
+      props: { naam },
+    });
+    approved.headers.set('Location', redirectTo);
+    return new Response(null, { status: 302, headers: approved.headers });
+  } catch (error) {
+    if (error instanceof AuthorizationError && error.redirectTo) return Response.redirect(error.redirectTo, 302);
+    if (error instanceof AuthorizationError || error instanceof CimdFetchError) {
+      const message = error instanceof AuthorizationError ? error.description : 'Deze app kon niet worden gecontroleerd.';
+      return html(page('Fout', `<h1>Dat lukte niet</h1><p>${escape(message)}</p><p>Ga terug naar Claude en probeer opnieuw te verbinden.</p>`), 400);
+    }
+    throw error;
+  }
+}
+
+const defaultHandler = {
+  async fetch(request, env) {
+    const { pathname } = new URL(request.url);
+    if (pathname === '/authorize') return authorize(request, env);
+    if (pathname === '/') return new Response('Blog-connector voor rondjewereld.nl. Voeg https://' + new URL(request.url).host + '/mcp toe als connector in Claude.\n', { headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
+    return new Response('Niet gevonden', { status: 404 });
+  },
+};
+
+// De provider hangt af van BASE_URL (uit wrangler.toml), dus per omgeving één keer maken.
+let provider;
+export default {
+  fetch(request, env, ctx) {
+    provider ??= new OAuthProvider({
+      apiRoute: '/mcp',
+      apiHandler: mcpHandler,
+      defaultHandler,
+      authorizeEndpoint: '/authorize',
+      tokenEndpoint: '/token',
+      clientRegistrationEndpoint: '/register',
+      clientIdMetadataDocumentEnabled: true,
+      scopesSupported: ['blog'],
+      resourceMetadata: {
+        resource: `${env.BASE_URL}/mcp`,
+        authorization_servers: [env.BASE_URL],
+        resource_name: 'Rondjewereld reisblog',
+      },
+    });
+    // Altijd het adres uit BASE_URL gebruiken (wrangler dev geeft anders de productie-host door).
+    const url = new URL(request.url);
+    if (url.origin !== env.BASE_URL) request = new Request(env.BASE_URL + url.pathname + url.search, request);
+    return provider.fetch(request, env, ctx);
+  },
+};
