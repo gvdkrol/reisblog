@@ -2,7 +2,7 @@
 // blogberichten aan een reis toe te voegen. Opslaan = een commit op GitHub; GitHub Actions
 // bouwt en publiceert de site daarna zoals altijd.
 //
-// Proefversie: alleen lezen, plus tekst toevoegen aan een stop van een concept-reis
+// Lezen, stops toevoegen en blogberichten toevoegen; met ONLY_DRAFTS = "true" alleen in concept-reizen
 // (draft: true). Gepubliceerde reizen blijven onaangeroerd.
 //
 // Inloggen gaat via OAuth (de connector in claude.ai): een eigen inlogpagina met het
@@ -116,7 +116,7 @@ const TOOLS = [
   {
     name: 'reizen_lijst',
     description:
-      'Alle reizen van het reisblog rondjewereld.nl: slug, titel en of het een concept is (draft). In deze proef kan alleen aan concept-reizen tekst worden toegevoegd.',
+      'Alle reizen van het reisblog rondjewereld.nl: slug, titel en of het een concept is (draft). Concept-reizen staan niet op de site; wat in een gepubliceerde reis wordt gezet, staat binnen een paar minuten online.',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
     annotations: { readOnlyHint: true, title: 'Reizen opvragen' },
   },
@@ -135,7 +135,7 @@ const TOOLS = [
   {
     name: 'tekst_toevoegen',
     description:
-      'Voegt een blogbericht toe onder aan de tekst van een stop, als "**titel** · dag maand" met daaronder de tekst (Markdown, alinea\'s gescheiden door een lege regel). Wordt meteen opgeslagen (commit op GitHub); de site wordt daarna binnen een paar minuten bijgewerkt. Alleen voor concept-reizen. Vraag de gebruiker de tekst te bevestigen voordat je dit aanroept.',
+      'Voegt een blogbericht toe onder aan de tekst van een stop, als "**titel** · dag maand" met daaronder de tekst (Markdown, alinea\'s gescheiden door een lege regel). Wordt meteen opgeslagen (commit op GitHub); de site wordt daarna binnen een paar minuten bijgewerkt (bij een gepubliceerde reis staat het dan online). Vraag de gebruiker de tekst te bevestigen voordat je dit aanroept.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -165,7 +165,7 @@ const TOOLS = [
   {
     name: 'stop_toevoegen',
     description:
-      'Voegt een nieuwe stop toe aan een concept-reis, op volgorde van datum (of direct na een opgegeven stop), en berekent de route ernaartoe en erna opnieuw. Wordt meteen opgeslagen. Geeft het id van de nieuwe stop terug; daarna kan tekst_toevoegen een bericht bij die stop zetten.',
+      'Voegt een nieuwe stop toe aan een reis, op volgorde van datum (of direct na een opgegeven stop), en berekent de route ernaartoe en erna opnieuw. Wordt meteen opgeslagen. Geeft het id van de nieuwe stop terug; daarna kan tekst_toevoegen een bericht bij die stop zetten.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -240,7 +240,7 @@ async function callTool(name, args, env, props) {
       reis,
       (trip) => {
         if (!trip.draft && env.ONLY_DRAFTS !== 'false') {
-          throw new Error(`"${trip.title}" is geen concept-reis; in deze proef kan alleen aan concept-reizen worden geschreven.`);
+          throw new Error(`"${trip.title}" is geen concept-reis; de connector staat zo ingesteld dat hij alleen in concept-reizen schrijft (ONLY_DRAFTS).`);
         }
         const s = (trip.stops || []).find((x) => x.id === stop);
         if (!s) throw new Error(`Stop "${stop}" bestaat niet in deze reis. Vraag eerst reis_lezen op.`);
@@ -282,7 +282,7 @@ async function callTool(name, args, env, props) {
       reis,
       async (trip) => {
         if (!trip.draft && env.ONLY_DRAFTS !== 'false') {
-          throw new Error(`"${trip.title}" is geen concept-reis; in deze proef kan alleen aan concept-reizen worden geschreven.`);
+          throw new Error(`"${trip.title}" is geen concept-reis; de connector staat zo ingesteld dat hij alleen in concept-reizen schrijft (ONLY_DRAFTS).`);
         }
         const stops = (trip.stops ||= []);
         let at;
@@ -334,9 +334,9 @@ async function handleRpc(msg, env, props) {
       return reply({
         protocolVersion: asked && asked >= KNOWN_VERSIONS[0] ? asked : KNOWN_VERSIONS.at(-1),
         capabilities: { tools: { listChanged: false } },
-        serverInfo: { name: 'rondjewereld-blog', title: 'Rondjewereld reisblog', version: '0.2.0' },
+        serverInfo: { name: 'rondjewereld-blog', title: 'Rondjewereld reisblog', version: '0.3.0' },
         instructions:
-          'Hiermee schrijf je blogberichten in het reisblog van rondjewereld.nl. Werkwijze: reizen_lijst → reis_lezen → kies de stop op de juiste datum → laat de gebruiker titel en tekst bevestigen → tekst_toevoegen. Bestaat de plek nog niet: plaats_zoeken → laat de gebruiker de juiste kandidaat en het type (camping, hotel, bezienswaardigheid …) kiezen → stop_toevoegen → daarna tekst_toevoegen bij het nieuwe id. Schrijf in het Nederlands, in de stijl van de gebruiker; verzin geen feiten.',
+          'Hiermee schrijf je blogberichten in het reisblog van rondjewereld.nl. Werkwijze: reizen_lijst → reis_lezen → kies de stop op de juiste datum → laat de gebruiker titel en tekst bevestigen → tekst_toevoegen. Bestaat de plek nog niet: plaats_zoeken → laat de gebruiker de juiste kandidaat en het type (camping, hotel, bezienswaardigheid …) kiezen → stop_toevoegen → daarna tekst_toevoegen bij het nieuwe id. Bij een gepubliceerde reis (concept: false) komt alles binnen een paar minuten online: laat de gebruiker altijd eerst de tekst bevestigen. Schrijf in het Nederlands, in de stijl van de gebruiker; verzin geen feiten.',
       });
     }
     case 'ping':

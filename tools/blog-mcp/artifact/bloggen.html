@@ -84,6 +84,8 @@ select:focus, input:focus, textarea:focus { outline: 2px solid var(--sign); bord
 .preview { font: 500 0.85rem var(--mono); color: var(--muted); background: var(--board); border: 1px dashed var(--line); padding: 8px 12px; border-radius: 3px; overflow-wrap: anywhere; }
 .preview b { color: var(--text); }
 
+.live-note { font: 600 0.85rem var(--font); color: var(--sign-ink); background: var(--sign); padding: 8px 12px; border-radius: 3px; }
+
 /* knoppen */
 .actions { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
 button.btn {
@@ -193,6 +195,7 @@ button.btn.mic[aria-pressed="true"] { background: var(--err); color: var(--sign-
       <textarea id="text" placeholder="Wat hebben jullie vandaag gedaan? Lege regel = nieuwe alinea."></textarea>
     </div>
     <div class="preview" id="preview">Kopregel in de reis: <b>**titel**</b> · datum</div>
+    <div class="live-note" id="live-note" hidden>Deze reis staat online. Na opslaan staat het bericht binnen een paar minuten op rondjewereld.nl.</div>
     <div class="actions">
       <button class="btn primary" id="save" type="button" disabled>Opslaan in de reis</button>
       <button class="btn mic" id="mic" type="button" aria-pressed="false" hidden>Dicteren</button>
@@ -313,20 +316,16 @@ async function loadTrips() {
 
 function renderTrips() {
   const sel = $('trip');
-  const sorted = [...trips].sort((a, b) => (b.concept === true) - (a.concept === true) || a.titel.localeCompare(b.titel, 'nl'));
+  // nieuwste reis bovenaan (jaartal uit de slug, bijv. duitsland-2026), concepten daarvoor
+  const year = (t) => Math.max(0, ...(t.slug.match(/\d{4}/g) || []).map(Number));
+  const sorted = [...trips].sort((a, b) => (b.concept === true) - (a.concept === true) || year(b) - year(a) || a.titel.localeCompare(b.titel, 'nl'));
   const opts = [new Option('— kies een reis —', '')];
-  for (const t of sorted) {
-    const o = new Option(t.titel + (t.concept ? '  (concept)' : ''), t.slug);
-    // proef: de connector schrijft alleen in concept-reizen
-    o.disabled = t.concept !== true;
-    opts.push(o);
-  }
+  for (const t of sorted) opts.push(new Option(t.titel + (t.concept ? '  (concept)' : ''), t.slug));
   sel.replaceChildren(...opts);
   sel.disabled = false;
-  const n = trips.filter((t) => t.concept === true).length;
-  $('trip-hint').textContent = n === 1 ? '1 concept-reis' : n + ' concept-reizen';
+  $('trip-hint').textContent = trips.length + ' reizen';
   const draft = store.get(DRAFT);
-  if (draft?.trip && trips.some((t) => t.slug === draft.trip && t.concept === true)) {
+  if (draft?.trip && trips.some((t) => t.slug === draft.trip)) {
     sel.value = draft.trip;
     openTrip(draft.trip, draft.stop);
   }
@@ -411,6 +410,10 @@ function update() {
   b.textContent = '**' + (title || 'titel') + '**';
   pv.replaceChildren('Kopregel in de reis: ', b, ' · ' + (date ? dayMonth.format(new Date(date)) : 'datum'));
   $('save').disabled = saving || !stopId || !title || !date || !text || text.length > MAX_TEXT;
+  const live = !!trip && !trip.concept;
+  $('live-note').hidden = !live || !stopId;
+  $('save').textContent = live ? 'Opslaan en publiceren' : 'Opslaan in de reis';
+  $('ns-add').textContent = live ? 'Stop toevoegen (online)' : 'Stop toevoegen';
 }
 
 async function save() {
@@ -422,7 +425,7 @@ async function save() {
   try {
     await call('tekst_toevoegen', input);
     $('save-status').textContent = '';
-    notice('ok', [p('Opgeslagen bij ', code(s?.naam || stopId), '. De site wordt binnen een paar minuten bijgewerkt (concept-reizen blijven verborgen tot je het concept uitzet).')]);
+    notice('ok', [p('Opgeslagen bij ', code(s?.naam || stopId), trip.concept ? '. Concept-reizen blijven verborgen tot je het concept uitzet.' : '. Het staat binnen een paar minuten online op rondjewereld.nl.')]);
     $('title').value = ''; $('text').value = '';
     store.del(DRAFT);
     saveDraft();

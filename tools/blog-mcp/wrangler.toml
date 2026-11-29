@@ -12,8 +12,8 @@ routes = [{ pattern = "blog.rondjewereld.nl", custom_domain = true }]
 BASE_URL = "https://blog.rondjewereld.nl"
 REPO = "gvdkrol/reisblog"
 BRANCH = "main"
-# proef: alleen schrijven in concept-reizen (draft: true)
-ONLY_DRAFTS = "true"
+# "true" = alleen schrijven in concept-reizen (draft: true); "false" = ook in gepubliceerde reizen
+ONLY_DRAFTS = "false"
 
 # opslag van de OAuth-gegevens (tokens alleen als hash)
 [[kv_namespaces]]
