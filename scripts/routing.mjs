@@ -11,7 +11,8 @@ export const legKey = (a, b) => `${a.lat},${a.lng};${b.lat},${b.lng}`;
 
 export async function routeLeg(profile, a, b) {
   const url = `${OSRM}/${profile}/${a.lng},${a.lat};${b.lng},${b.lat}?overview=full&geometries=polyline`;
-  const res = await fetch(url);
+  // Met afzender: zonder User-Agent weigert OSRM verzoeken uit de Worker (403).
+  const res = await fetch(url, { headers: { 'User-Agent': 'reisblog/1.0 (rondjewereld.nl)' } });
   if (!res.ok) throw new Error(`OSRM ${res.status} voor ${a.name} → ${b.name}`);
   const json = await res.json();
   if (json.code !== 'Ok') throw new Error(`geen route gevonden van ${a.name} naar ${b.name}`);
