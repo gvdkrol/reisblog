@@ -6,7 +6,7 @@
 //
 // `virtual:trips` (licht: alleen wat de homepage nodig heeft):
 //   export const summaries = [ { slug, title, summary, draft, startDate, endDate, coverSrc,
-//                                stopCount, totalKm }, ... ]
+//                                stopCount, totalKm, continentDays, lastStop: { id, name, date } }, ... ]
 //   export const photos  = { '<slug>/photos/x.webp': '<url van de omslagfoto>' }
 //   export const loaders = { '<slug>': () => import('virtual:trip/<slug>') }
 //   export function loadRoutes() → Promise<{ '<slug>': { route, points } }>
@@ -52,6 +52,8 @@ const RESOLVED_SEARCH_ID = '\0virtual:search';
 // gauw enkele kilometers).
 const TRIP_TOLERANCE = 3e-5;
 const OVERVIEW_TOLERANCE = 1e-2;
+// Thuis: stops hier vlakbij tellen niet als "Laatste update" op de homepage.
+const HOME = { lat: 52.1975, lng: 5.4286 }; // Amersfoort
 
 export function tripsData({ root }) {
   const contentDir = join(root, 'content');
@@ -192,13 +194,35 @@ ${jsonLoader(ctx, 'loadFlickr', `${slug}-flickr.json`, flickr)}`;
       title: trip.title,
       summary: trip.summary,
       ...(trip.draft ? { draft: true } : {}),
+      ...(trip.active ? { active: true } : {}), // de reis van nu: "Laatste update" op de homepage
       startDate: stops[0]?.date,
       endDate: stops[stops.length - 1]?.date,
       coverSrc: coverOf(trip),
       stopCount: stops.filter((s) => !isVia(s)).length,
       totalKm: legs.reduce((sum, l) => sum + (l.km || 0), 0),
       continentDays: continentDays(stops), // voor de continentknoppen op de homepage
+      lastStop: lastStopOf(stops), // voor "Laatste update" op de homepage
     };
+  }
+
+  // Laatste stop die niet "thuis" is: stops aan het eind binnen 10 km van thuis (Amersfoort)
+  // of van de eerste stop (terug op het vliegveld van vertrek) tellen niet mee.
+  function lastStopOf(stops) {
+    const list = stops.filter((x) => !isVia(x));
+    const first = list[0];
+    const atHome = (s) => distKm(s, HOME) < 10 || (s !== first && distKm(s, first) < 10);
+    let i = list.length - 1;
+    while (i > 0 && atHome(list[i])) i--;
+    const s = list[i];
+    return s ? { id: s.id, name: s.name, date: s.date } : null;
+  }
+
+  function distKm(a, b) {
+    const rad = Math.PI / 180;
+    const dLat = (b.lat - a.lat) * rad;
+    const dLng = (b.lng - a.lng) * rad;
+    const h = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.sin(dLng / 2) ** 2;
+    return 12742 * Math.asin(Math.sqrt(h));
   }
 
   // Grove route en stops van een reis voor de overzichtskaart.

@@ -47,7 +47,10 @@
           <label>Korte omschrijving<textarea id="f-summary" rows="2"></textarea></label>
           <div class="cover-row">
             <button id="cover" class="cover" type="button" title="Omslagfoto kiezen"></button>
-            <label class="check"><input type="checkbox" id="f-draft" /> Concept<span class="hint">wordt niet gepubliceerd</span></label>
+            <div class="checks">
+              <label class="check"><input type="checkbox" id="f-draft" /> Concept<span class="hint">wordt niet gepubliceerd</span></label>
+              <label class="check"><input type="checkbox" id="f-active" /> Actief<span class="hint">de reis van nu, voor "Laatste update"; uit = geschiedenis. Maar één reis kan actief zijn.</span></label>
+            </div>
           </div>
           <div class="trip-danger">
             <button id="delete-trip" class="btn small danger" type="button">🗑 Reis verwijderen</button>

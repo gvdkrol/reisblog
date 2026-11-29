@@ -4,7 +4,7 @@
 // /beheer/goedkeuren  achter Access, alleen OWNER: bevestigen → e-mailadres in de Access-policy "Toegestaan"
 // Andere paden komen hier niet langs (zie routes in wrangler.toml); die gaan gewoon naar GitHub Pages.
 import { EmailMessage } from "cloudflare:email";
-import LOGO from "./logo.png"; // geel bord "✈ RONDJEWERELD.NL", ook voor de Access-inlogpagina
+import LOGO from "./logo.png"; // geel bord met camper + "RONDJEWERELD.NL", ook voor de Access-inlogpagina
 
 const SITE = "https://rondjewereld.nl";
 const FROM = "toegang@rondjewereld.fyi";
@@ -132,7 +132,7 @@ function mime({ from, to, replyTo, subject, html }) {
 
 /* ---------- pagina's ---------- */
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-const LEAD = `Op rondjewereld.nl staan onze reizen: kaarten, routes, foto's en verhalen van onderweg. De site is alleen toegankelijk voor familie en vrienden. Vraag hier toegang aan; je hoort het per mail als het is goedgekeurd.`;
+const LEAD = `Op rondjewereld.nl staan onze reizen: kaarten, routes, foto's en verhalen van onderweg. De site is toegankelijk voor familie, vrienden, (ex-)collega's en andere mensen die het leuk vinden om ons te volgen. Vraag hier toegang aan; je hoort het per mail als het is goedgekeurd.`;
 function formHTML(err = "", v = {}) {
   return `${err ? `<p class="err">${esc(err)}</p>` : ""}
 <form method="post" action="/aanvragen">
@@ -207,7 +207,7 @@ input:focus,textarea:focus{outline:none;border-bottom-color:var(--sign-ink)}
 .barcode{flex:1;height:38px;background:repeating-linear-gradient(90deg,#1b1b1b 0 2px,transparent 2px 4px,#1b1b1b 4px 5px,transparent 5px 8px,#1b1b1b 8px 11px,transparent 11px 12px)}
 @media (max-width:820px){.stage{grid-template-columns:1fr}}
 </style></head><body>
-<nav class="signs" aria-label="Snel naar"><a class="sign dark" href="${SITE}/"><i>←</i>Vertrekhal</a><a class="sign" href="${SITE}/reizen/"><i>✈</i>Vertrek · Reizen</a></nav>
+<nav class="signs" aria-label="Snel naar"><a class="sign dark" href="${SITE}/"><i>←</i>Vertrekhal</a><a class="sign" href="${SITE}/reizen/"><i><svg width="19" height="19" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor"><path d="M4.8 8V5.2h4.4V8M15.8 11V8.2h4.4V11" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path fill-rule="evenodd" d="M3.7 8h6.6a1.2 1.2 0 0 1 1.2 1.2v9.6a1.2 1.2 0 0 1-1.2 1.2H3.7a1.2 1.2 0 0 1-1.2-1.2V9.2A1.2 1.2 0 0 1 3.7 8zM5.2 10.2v7.6h1.1v-7.6zM7.7 10.2v7.6h1.1v-7.6z"/><path fill-rule="evenodd" d="M14.2 11h6.6a1.2 1.2 0 0 1 1.2 1.2v6.6a1.2 1.2 0 0 1-1.2 1.2h-6.6a1.2 1.2 0 0 1-1.2-1.2v-6.6a1.2 1.2 0 0 1 1.2-1.2zM15.9 13.2v4.6H17v-4.6zM18.6 13.2v4.6h1.1v-4.6z"/><circle cx="4.6" cy="21.4" r="1"/><circle cx="9.4" cy="21.4" r="1"/><circle cx="15.1" cy="21.4" r="1"/><circle cx="19.9" cy="21.4" r="1"/></svg></i>Vertrek · Reizen</a></nav>
 <main class="stage">
   <div>${flap(FLAPS[title] || "Balie")}<h1>${esc(title)}</h1>${lead}<a class="home" href="${SITE}/">← rondjewereld.nl</a></div>
   <section class="ticket"><div class="ticket-main"><h2>Ticketbalie · rondjewereld.nl</h2>${body}</div>

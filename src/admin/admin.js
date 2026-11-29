@@ -7,6 +7,7 @@ import { legInto } from '../stops.js';
 import { slugify } from '../slugify.js';
 import { formatDate, formatRange, formatKm, formatDuration, formatLeg, escapeHtml as esc } from '../format.js';
 import { stopPanelHtml, bindPanelPhotos } from '../panel.js';
+import { stopIconSvg } from '../icons.js';
 
 const $ = (id) => document.getElementById(id);
 const round = (n) => Math.round(n * 1e5) / 1e5;
@@ -71,7 +72,7 @@ function updateStats() {
 async function loadTripList(selectSlug) {
   const trips = await api('/trips');
   $('trip-select').innerHTML = trips
-    .map((t) => `<option value="${esc(t.slug)}">${esc(t.title)}${t.draft ? ' (concept)' : ''}</option>`)
+    .map((t) => `<option value="${esc(t.slug)}">${esc(t.title)}${t.active ? ' (actief)' : ''}${t.draft ? ' (concept)' : ''}</option>`)
     .join('');
   const wanted = selectSlug || new URLSearchParams(location.search).get('reis');
   const slug = trips.some((t) => t.slug === wanted) ? wanted : trips[0]?.slug;
@@ -105,6 +106,7 @@ function renderTripFields() {
   $('f-title').value = trip.title || '';
   $('f-summary').value = trip.summary || '';
   $('f-draft').checked = !!trip.draft;
+  $('f-active').checked = !!trip.active;
   $('cover').innerHTML = trip.cover
     ? `<img src="${photoUrl(trip.cover)}" alt="Omslagfoto" /><span class="cover-edit">Wijzigen</span>`
     : '<span class="hint">Klik om een omslagfoto te kiezen</span>';
@@ -158,6 +160,7 @@ document.addEventListener('keydown', (e) => {
 $('f-title').addEventListener('input', (e) => { trip.title = e.target.value; setDirty(); });
 $('f-summary').addEventListener('input', (e) => { trip.summary = e.target.value; setDirty(); });
 $('f-draft').addEventListener('change', (e) => { trip.draft = e.target.checked; setDirty(); });
+$('f-active').addEventListener('change', (e) => { trip.active = e.target.checked; setDirty(); });
 $('trip-select').addEventListener('change', (e) => openTrip(e.target.value));
 
 $('delete-trip').addEventListener('click', async () => {
@@ -932,7 +935,7 @@ function renderMap() {
       ? L.divIcon({ className: `${classes} via-marker`, html: '<div class="via-dot"></div>', iconSize: [14, 14], iconAnchor: [7, 7] })
       : L.divIcon({
           className: classes,
-          html: `<div class="stop-pin" style="--c:${t.color}">${t.icon}<span class="num">${stopNumber(stop)}</span></div>`,
+          html: `<div class="stop-pin" style="--c:${t.color}">${stopIconSvg(stop.type)}<span class="num">${stopNumber(stop)}</span></div>`,
           iconSize: [34, 34],
           iconAnchor: [17, 17],
         });
@@ -983,7 +986,9 @@ async function save() {
     if (result.warnings.length) setStatus(`Opgeslagen, maar: ${result.warnings.join('; ')}`, 'error');
     else setStatus(`Opgeslagen om ${new Date().toLocaleTimeString('nl-NL', { hour: '2-digit', minute: '2-digit' })}`, 'ok');
     const option = $('trip-select').querySelector(`option[value="${CSS.escape(trip.slug)}"]`);
-    if (option) option.textContent = `${trip.title}${trip.draft ? ' (concept)' : ''}`;
+    if (option) option.textContent = `${trip.title}${trip.active ? ' (actief)' : ''}${trip.draft ? ' (concept)' : ''}`;
+    // Een andere reis is mogelijk niet meer actief: de keuzelijst bijwerken.
+    if (trip.active) $('trip-select').querySelectorAll('option').forEach((o) => { if (o !== option) o.textContent = o.textContent.replace(' (actief)', ''); });
   } catch (err) {
     $('save').disabled = false;
     setStatus(`Opslaan mislukt: ${err.message}`, 'error');

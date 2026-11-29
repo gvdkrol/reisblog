@@ -378,3 +378,6 @@ button.cover:hover .cover-edit, button.cover:focus-visible .cover-edit { opacity
   .admin { grid-template-columns: 1fr; grid-template-rows: 1fr 40dvh; }
   .map-area { grid-row: 2; }
 }
+
+/* Concept en Actief onder elkaar naast de omslagfoto */
+.checks { display: grid; gap: 10px; min-width: 0; }

@@ -3,6 +3,7 @@ import './vertrek.css';
 import { trips, asset, home, homeAsset, loadRoutes } from './data.js';
 import { createMap, decodePolyline, L } from './map.js';
 import { formatRange, formatKm, escapeHtml } from './format.js';
+import { iconSvg } from './icons.js';
 import { CONTINENTS, continentOf } from './continents.js';
 import { initSearch } from './home-search.js';
 
@@ -14,6 +15,40 @@ const num = new Intl.NumberFormat('nl-NL', { maximumFractionDigits: 0 });
 // ---------- Kop ----------
 const years = [...new Set(trips.flatMap((t) => [t.startDate, t.endDate]).filter(Boolean).map((d) => d.slice(0, 4)))].sort();
 const yearLabel = years.length > 1 ? `${years[0]}–${years.at(-1)}` : years[0] || '';
+
+// ---------- Laatste update en terug naar de vertrekhal (onder de continentknoppen) ----------
+// Online staat de vertrekhal (welkomspagina) op / en dit overzicht op /reizen/; lokaal op /welkom/.
+const hall = document.getElementById('to-hall');
+if (import.meta.env.DEV) hall.href = '/welkom/';
+hall.querySelector('.hall-icon').innerHTML = iconSvg('suitcases');
+
+// Laatste update: de laatste stop van de actieve reis (in de editor aangevinkt, er is er hooguit één).
+// Geen actieve reis (of nog geen stop): een huisje met de datum van vandaag.
+const latest = document.getElementById('latest');
+const updateDate = (d) => new Intl.DateTimeFormat('nl-NL', { weekday: 'short', day: 'numeric', month: 'long', year: 'numeric' }).format(new Date(d));
+const activeTrip = trips.find((t) => t.active && t.lastStop);
+if (activeTrip) {
+  const s = activeTrip.lastStop;
+  latest.href = `${tripUrl(activeTrip)}#stop-${encodeURIComponent(s.id)}`;
+  latest.innerHTML = `
+    <span class="latest-road" aria-hidden="true"><span class="latest-van">${iconSvg('camper-side')}</span></span>
+    <span class="latest-text">
+      <small>Laatste update · ${escapeHtml(updateDate(s.date))}</small>
+      <b>${escapeHtml(s.name)}</b>
+      <span>${escapeHtml(activeTrip.title)}</span>
+    </span>
+    <span class="latest-arr" aria-hidden="true">→</span>`;
+} else {
+  latest.removeAttribute('href');
+  latest.classList.add('at-home');
+  latest.innerHTML = `
+    <span class="latest-road" aria-hidden="true"><span class="latest-van">${iconSvg('house')}</span></span>
+    <span class="latest-text">
+      <small>Laatste update · ${escapeHtml(updateDate(new Date()))}</small>
+      <b>We zijn nog niet vertrokken</b>
+    </span>`;
+}
+latest.hidden = false;
 
 document.title = home.eyebrow || home.title;
 document.getElementById('site-header').innerHTML = home.eyebrow || yearLabel

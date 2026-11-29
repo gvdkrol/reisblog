@@ -6,6 +6,7 @@ import { formatRange, formatKm, formatLeg, escapeHtml } from './format.js';
 import { stopPanelHtml, bindPanelPhotos, captionHtml } from './panel.js';
 import { queryTerms, highlightIn, postHeadings } from './search.js';
 import { createFlickrGallery, toFlickrData, flickrThumbHtml, lockBrokenThumbs } from './flickr-gallery.js';
+import { iconSvg, stopIconSvg } from './icons.js';
 
 const params = new URLSearchParams(location.search);
 const embed = params.has('embed');
@@ -27,6 +28,10 @@ document.title = `${trip.title} · rondjewereld.nl`;
 // ---------- Linksboven: dezelfde reiskaart als op de homepage, met de knoppen eronder ----------
 const side = $('trip-info');
 side.innerHTML = `
+  <a class="brand-panel" href="./${embed ? '?embed=1' : ''}" aria-label="rondjewereld.nl, naar alle reizen">
+    <span class="brand-mark">${iconSvg('camper-side')}</span>
+    <span class="brand-name">Rondjewereld.nl</span>
+  </a>
   <div class="trip-card">
     <a class="back" href="./${embed ? '?embed=1' : ''}">← Alle reizen</a>
     ${trip.coverSrc ? `<img src="${asset(trip, trip.coverSrc)}" alt="" />` : '<div class="no-cover">🗺️</div>'}
@@ -93,7 +98,7 @@ const markers = stops.map((stop, i) => {
   const t = stopType(stop.type);
   const icon = L.divIcon({
     className: `stop-marker${stop.draft ? ' draft' : ''}`,
-    html: `<div class="stop-pin" style="--c:${t.color}">${t.icon}<span class="num">${stop.number}</span></div>`,
+    html: `<div class="stop-pin" style="--c:${t.color}">${stopIconSvg(stop.type)}<span class="num">${stop.number}</span></div>`,
     iconSize: [34, 34],
     iconAnchor: [17, 17],
   });

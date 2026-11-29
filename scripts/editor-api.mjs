@@ -42,7 +42,7 @@ export function editorApi({ root }) {
     const trips = await Promise.all(
       slugs.filter((s) => existsSync(tripFile(s))).map(async (slug) => {
         const t = await readTrip(slug);
-        return { slug, title: t.title, draft: !!t.draft, stops: t.stops.length, start: t.stops[0]?.date || '' };
+        return { slug, title: t.title, draft: !!t.draft, active: !!t.active, stops: t.stops.length, start: t.stops[0]?.date || '' };
       })
     );
     return trips.sort((a, b) => b.start.localeCompare(a.start) || a.title.localeCompare(b.title));
@@ -71,6 +71,7 @@ export function editorApi({ root }) {
       summary: String(input.summary || ''),
       cover: String(input.cover || ''),
       draft: !!input.draft,
+      ...(input.active ? { active: true } : {}), // de reis van nu ("Laatste update" op de homepage)
       profile: input.profile || 'driving',
       stops: (input.stops || []).map((s) => ({
         id: String(s.id),
@@ -98,7 +99,19 @@ export function editorApi({ root }) {
     trip.legs = legs;
     await removeUnusedPhotos(slug, trip);
     await writeFile(tripFile(slug), JSON.stringify(trip, null, 2) + '\n');
+    if (trip.active) await deactivateOthers(slug);
     return { trip, warnings };
+  }
+
+  // Er kan maar één reis actief zijn.
+  async function deactivateOthers(slug) {
+    for (const other of await readdir(tripsDir)) {
+      if (other === slug || !existsSync(tripFile(other))) continue;
+      const t = await readTrip(other);
+      if (!t.active) continue;
+      delete t.active;
+      await writeFile(tripFile(other), JSON.stringify(t, null, 2) + '\n');
+    }
   }
 
   // Foto's die nergens meer naar verwezen worden (verwijderd in de editor) opruimen.

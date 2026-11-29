@@ -13,19 +13,16 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  font: 800 1.7rem/1 var(--cond);
+  font: 600 1.7rem/1 var(--cond);
   text-transform: uppercase;
   color: #fff;
 }
 .brand::before {
-  content: '✈';
-  display: grid;
-  place-items: center;
+  content: '';
+  flex: none;
   width: 1.05em;
   height: 1.05em;
-  background: var(--sign);
-  color: var(--sign-ink);
-  font-size: 0.7em;
+  background: var(--sign) url('../img/iconen/camper-side.svg') center / 72% no-repeat;
 }
 .brand span { font: 500 0.75rem var(--mono); color: var(--sign); letter-spacing: 0.02em; margin-left: 0; }
 
@@ -113,7 +110,7 @@ button.cover:hover { outline-color: var(--sign); }
 .stop.drop-before::before, .stop.drop-after::after { background: var(--sign); border-radius: 0; }
 .handle, .chev { color: var(--faint); }
 .badge { font: 700 12px/24px var(--mono); }
-.stop-title b { font: 700 1.15rem/1.15 var(--cond); text-transform: uppercase; letter-spacing: 0.01em; }
+.stop-title b { font: 600 1.15rem/1.15 var(--cond); text-transform: uppercase; letter-spacing: 0.01em; }
 .stop-title small { font: 500 0.72rem var(--mono); color: var(--faint); }
 .stop-form { border-top: 1px dashed var(--line); }
 .preview { border: 1px dashed var(--line); border-radius: 0; color: var(--muted); }
@@ -146,7 +143,7 @@ button.cover:hover { outline-color: var(--sign); }
 .cover-picker { background: rgba(8, 9, 10, 0.8); }
 .cover-picker-box { background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius); }
 .cover-picker-box header { background: var(--board); border-bottom: 2px solid var(--sign); }
-.cover-picker-box h3 { font: 800 1.7rem/1 var(--cond); text-transform: uppercase; }
+.cover-picker-box h3 { font: 600 1.7rem/1 var(--cond); text-transform: uppercase; }
 .cover-picker-body h4 { font: 700 0.9rem var(--cond); text-transform: uppercase; letter-spacing: 0.12em; color: var(--muted); }
 .cover-picker-body h4 small { font: 500 0.72rem var(--mono); text-transform: none; letter-spacing: 0; color: var(--faint); }
 .cover-option { border-radius: 0; }
