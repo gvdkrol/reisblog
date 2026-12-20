@@ -224,6 +224,11 @@ button.cover:hover .cover-edit, button.cover:focus-visible .cover-edit { opacity
 .search { display: flex; gap: 8px; }
 .search input { margin: 0; }
 .search-results {
+  /* style.css maakt .search-results zwevend (zoekveld homepage); hier staat de lijst gewoon onder het formulier */
+  position: static;
+  width: auto;
+  max-height: none;
+  overflow: visible;
   list-style: none;
   margin: 6px 0 0;
   padding: 4px;
