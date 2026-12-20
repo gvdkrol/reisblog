@@ -2,7 +2,7 @@
   "title": "Proef online bloggen",
   "slug": "proef-online",
   "summary": "Testreis voor de blog-connector in Claude. Mag na de proef weg.",
-  "cover": "",
+  "cover": "photos/eindhoven-mxw1beyclbg.webp",
   "draft": false,
   "active": true,
   "profile": "driving",
@@ -45,7 +45,12 @@
       "date": "2026-12-20",
       "type": "bezienswaardigheid",
       "text": "een verhaaltje\n\n**een text in einhoven** · 20 december\n\nasdfasdfasdf",
-      "photos": []
+      "photos": [
+        {
+          "src": "photos/eindhoven-mxw1beyclbg.webp",
+          "caption": ""
+        }
+      ]
     },
     {
       "id": "museum-jan-cunen",
