@@ -1,10 +1,9 @@
 {
-  "title": "Europa 2027  (concept)",
+  "title": "Europa 2027  (test)",
   "slug": "proef-online",
   "summary": "Testreis voor de blog-connector in Claude. Mag na de proef weg.",
   "cover": "",
-  "draft": false,
-  "active": true,
+  "draft": true,
   "profile": "driving",
   "stops": [
     {
@@ -42,7 +41,7 @@
       "name": "Kronenburgerpark",
       "lat": 51.84637,
       "lng": 5.85749,
-      "date": "2026-11-19",
+      "date": "2026-12-20",
       "type": "bezienswaardigheid",
       "text": "",
       "photos": []
