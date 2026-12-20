@@ -4,7 +4,23 @@ Statische reisblog-site: een overzicht van reizen, en per reis een kaart met de 
 
 ## Bedieningsapp
 
-Dubbelklik op **Reisblog.cmd** (of de snelkoppeling *Reisblog* op het bureaublad). Er opent een venster en http://localhost:5170 in je browser, met:
+Dubbelklik op de snelkoppeling **Reisblog** op het bureaublad of in het Startmenu. Er verschijnt een wereldbol-icoon rechtsonder bij de klok (systeemvak), zonder zwart venster. Klik erop voor het menu:
+
+- **Dev-omgeving starten/stoppen** (haalt eerst online wijzigingen op)
+- **Editor** en **site (lokaal)** openen, de **bedieningspagina** (dubbelklik op het icoon) en de live site
+- de git-status (aantal gewijzigde bestanden, niet-gepushte commits)
+- **Committen en pushen…**: vraagt een omschrijving, bouwt eerst, en pusht dan
+- **Afsluiten**: stopt de dev-omgeving en de bedieningsapp
+
+Het icoon is grijs als de dev-omgeving uit staat, oranje als die draait en geel als er een actie bezig is; een melding laat zien hoe een actie afliep. Het logboek van het icoon staat in `%TEMP%\reisblog-tray.log`. De snelkoppeling maak je (opnieuw) met:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\tray\maak-snelkoppeling.ps1
+```
+
+Met `-Opstarten` erachter staat het icoon na het aanmelden vanzelf klaar. De app zelf staat in `tools/tray/reisblog-tray.ps1` (Windows PowerShell en Windows Forms, niets te installeren) en gebruikt de bedieningsapp hieronder.
+
+De oude manier werkt ook nog: dubbelklik op **Reisblog.cmd**. Er opent een venster en http://localhost:5170 in je browser, met:
 
 - **Dev-omgeving** starten en stoppen, en links naar de editor en de lokale site
 - de status van de laatste publicatie en een link naar de live site
