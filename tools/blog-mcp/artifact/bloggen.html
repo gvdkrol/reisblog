@@ -30,6 +30,7 @@ body {
   padding-left: max(16px, env(safe-area-inset-left, 0px));
   padding-right: max(16px, env(safe-area-inset-right, 0px));
 }
+[hidden] { display: none !important; }
 ::selection { background: var(--sign); color: var(--sign-ink); }
 .wrap { max-width: 760px; margin: 0 auto; display: grid; gap: 22px; }
 
@@ -125,6 +126,23 @@ button.btn.mic[aria-pressed="true"] { background: var(--err); color: var(--sign-
 .place .excerpt { white-space: normal; grid-column: 1 / -1; }
 .place a { color: var(--sign); font: 500 0.75rem var(--mono); }
 
+/* foto's */
+.drop { display: grid; place-items: center; gap: 6px; text-align: center; border: 2px dashed var(--line); border-radius: 4px; padding: 18px; background: var(--board); cursor: pointer; color: var(--muted); }
+.drop:hover, .drop.over { border-color: var(--sign); color: var(--text); }
+.drop:focus-within { outline: 2px solid var(--sign); outline-offset: 2px; }
+.drop strong { font: 700 1.1rem var(--cond); text-transform: uppercase; letter-spacing: 0.04em; color: var(--text); }
+.drop input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.shots { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; }
+.shot { display: grid; gap: 6px; background: var(--board); border: 1px solid var(--line); border-radius: 4px; padding: 8px; }
+.shot img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 2px; background: var(--tile); }
+.shot input { padding: 7px 9px; font-size: 0.9rem; }
+.shot .meta { display: flex; align-items: center; gap: 8px; font: 500 0.72rem var(--mono); color: var(--faint); }
+.shot .meta .st { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.shot .meta .st.ok { color: var(--ok); }
+.shot .meta .st.err { color: var(--err); white-space: normal; }
+.shot .x { background: none; border: 1px solid var(--line); color: var(--muted); border-radius: 2px; font: 600 0.75rem var(--mono); padding: 2px 7px; cursor: pointer; }
+.shot .x:hover { color: var(--text); border-color: var(--muted); }
+
 @media (prefers-reduced-motion: no-preference) {
   .board-row { transition: background 0.12s; }
 }
@@ -212,6 +230,22 @@ button.btn.mic[aria-pressed="true"] { background: var(--err); color: var(--sign-
       <button class="btn primary" id="save" type="button" disabled>Opslaan in de reis</button>
       <button class="btn mic" id="mic" type="button" aria-pressed="false" hidden>Dicteren</button>
       <span class="status" id="save-status"></span>
+    </div>
+  </section>
+
+  <section class="step" id="step-photos" aria-disabled="true">
+    <div class="step-head"><span class="nr">4</span><h2>Foto's</h2><span class="hint" id="photos-hint"></span></div>
+    <label class="drop" id="drop">
+      <input id="photo-input" type="file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif,image/*" multiple>
+      <strong>Foto's kiezen</strong>
+      <span>of sleep ze hierheen · ze worden verkleind tot 1600 px</span>
+    </label>
+    <div class="shots" id="shots" hidden></div>
+    <div class="live-note" id="photos-live" hidden>Deze reis staat online. Na uploaden staan de foto's binnen een paar minuten op rondjewereld.nl.</div>
+    <div class="actions">
+      <button class="btn primary" id="upload" type="button" disabled>Foto's toevoegen</button>
+      <button class="btn" id="photos-clear" type="button" hidden>Leegmaken</button>
+      <span class="status" id="photos-status"></span>
     </div>
   </section>
 </div>
@@ -410,6 +444,7 @@ function selectStop(id, fromDraft) {
   }
   showEditNote();
   update();
+  updatePhotos();
   saveDraft();
   loadPosts();
 }
@@ -486,8 +521,10 @@ function showEditNote() {
 
 function setPostEnabled(on) {
   $('step-post').setAttribute('aria-disabled', on ? 'false' : 'true');
+  $('step-photos').setAttribute('aria-disabled', on ? 'false' : 'true');
   if (!on) $('post-hint').textContent = '';
   update();
+  updatePhotos();
 }
 
 // ---------- formulier ----------
@@ -650,6 +687,149 @@ $('place-q').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.pre
 $('ns-name').addEventListener('input', () => { $('ns-name').dataset.auto = ''; updateNewStop(); });
 $('ns-date').addEventListener('input', updateNewStop);
 $('ns-add').addEventListener('click', addStop);
+
+// ---------- foto's ----------
+const MAX_PHOTOS = 12;
+const MAX_PX = 1600;
+let shots = [];        // { id, file, url, caption, state: 'klaar'|'bezig'|'ok'|'fout', msg }
+let uploading = false;
+let shotSeq = 0;
+
+function addFiles(list) {
+  const files = [...list].filter((f) => f.type.startsWith('image/') || /\.(jpe?g|png|webp|heic|heif)$/i.test(f.name));
+  const room = MAX_PHOTOS - shots.filter((x) => x.state !== 'ok').length;
+  if (files.length > room) $('photos-status').textContent = 'Max. ' + MAX_PHOTOS + ' foto\'s per keer; de rest is overgeslagen.';
+  else $('photos-status').textContent = '';
+  shots = shots.filter((x) => x.state !== 'ok'); // eerder geüploade weghalen
+  for (const file of files.slice(0, Math.max(0, room))) {
+    shots.push({ id: ++shotSeq, file, url: URL.createObjectURL(file), caption: '', state: 'klaar', msg: '' });
+  }
+  renderShots();
+}
+
+function removeShot(id) {
+  const s = shots.find((x) => x.id === id);
+  if (s) URL.revokeObjectURL(s.url);
+  shots = shots.filter((x) => x.id !== id);
+  renderShots();
+}
+
+function renderShots() {
+  const box = $('shots');
+  box.hidden = !shots.length;
+  box.replaceChildren(...shots.map((s) => {
+    const card = document.createElement('div'); card.className = 'shot';
+    const img = document.createElement('img'); img.src = s.url; img.alt = s.caption || s.file.name;
+    img.onerror = () => { img.removeAttribute('src'); img.alt = s.file.name; };
+    const cap = document.createElement('input');
+    cap.placeholder = 'Bijschrift (optioneel)'; cap.maxLength = 300; cap.value = s.caption;
+    cap.disabled = s.state === 'bezig' || s.state === 'ok';
+    cap.setAttribute('aria-label', 'Bijschrift bij ' + s.file.name);
+    cap.addEventListener('input', () => { s.caption = cap.value; });
+    const meta = document.createElement('div'); meta.className = 'meta';
+    const st = document.createElement('span');
+    st.className = 'st' + (s.state === 'ok' ? ' ok' : s.state === 'fout' ? ' err' : '');
+    st.textContent = s.state === 'ok' ? '✓ toegevoegd' : s.state === 'bezig' ? 'uploaden…' : s.state === 'fout' ? s.msg : s.file.name;
+    meta.append(st);
+    if (s.state !== 'bezig' && s.state !== 'ok') {
+      const x = document.createElement('button'); x.type = 'button'; x.className = 'x'; x.textContent = '×';
+      x.setAttribute('aria-label', 'Weghalen');
+      x.addEventListener('click', () => removeShot(s.id));
+      meta.append(x);
+    }
+    card.append(img, cap, meta);
+    return card;
+  }));
+  updatePhotos();
+}
+
+function updatePhotos() {
+  const todo = shots.filter((s) => s.state === 'klaar' || s.state === 'fout').length;
+  const live = !!trip && !trip.concept;
+  $('upload').disabled = uploading || !stopId || !todo;
+  $('upload').textContent = todo ? (live ? 'Toevoegen en publiceren' : 'Foto\'s toevoegen') + ' (' + todo + ')' : 'Foto\'s toevoegen';
+  $('photos-clear').hidden = uploading || !shots.length;
+  $('photos-live').hidden = !live || !stopId || !todo;
+  const s = trip?.stops?.find((x) => x.id === stopId);
+  $('photos-hint').textContent = s ? 'bij ' + (s.naam || s.id) + (s.fotos ? ' · heeft er ' + s.fotos : '') : '';
+}
+
+// Verkleinen in de browser: WebP waar dat kan (Safari maakt geen WebP, dan JPEG).
+async function shrink(file) {
+  let bitmap;
+  try {
+    bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' });
+  } catch {
+    throw new Error(/heic|heif/i.test(file.type + file.name) ? 'HEIC kan deze browser niet lezen; kies of exporteer de foto als JPG.' : 'Deze afbeelding kan niet worden gelezen.');
+  }
+  const scale = Math.min(1, MAX_PX / Math.max(bitmap.width, bitmap.height));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(bitmap.width * scale);
+  canvas.height = Math.round(bitmap.height * scale);
+  canvas.getContext('2d').drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  bitmap.close?.();
+  const toBlob = (type, q) => new Promise((res) => canvas.toBlob(res, type, q));
+  let blob = await toBlob('image/webp', 0.82);
+  if (!blob || blob.type !== 'image/webp') blob = await toBlob('image/jpeg', 0.85);
+  if (!blob) throw new Error('Verkleinen lukte niet.');
+  return blob;
+}
+
+function blobToBase64(blob) {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(String(r.result).split(',')[1] || '');
+    r.onerror = () => reject(new Error('Lezen lukte niet.'));
+    r.readAsDataURL(blob);
+  });
+}
+
+async function uploadPhotos() {
+  if ($('upload').disabled) return;
+  const forTrip = trip, forStop = stopId;
+  const s = forTrip.stops.find((x) => x.id === forStop);
+  const todo = shots.filter((x) => x.state === 'klaar' || x.state === 'fout');
+  uploading = true;
+  let done = 0, failed = 0;
+  for (const [i, shot] of todo.entries()) {
+    shot.state = 'bezig'; renderShots();
+    $('photos-status').textContent = 'Foto ' + (i + 1) + ' van ' + todo.length + '…';
+    try {
+      const foto = await blobToBase64(await shrink(shot.file));
+      const input = { reis: forTrip.slug, stop: forStop, foto };
+      if (shot.caption.trim()) input.bijschrift = shot.caption.trim();
+      const res = await call('foto_toevoegen', input);
+      shot.state = 'ok'; done++;
+      if (s && res?.fotos) s.fotos = res.fotos;
+    } catch (err) {
+      failed++;
+      shot.state = 'fout';
+      shot.msg = err?.code ? (err.code === 'tool_error' ? toolMessage(err) : 'mislukt (' + err.code + ')') : (err?.message || 'mislukt');
+      if (err?.code && err.code !== 'tool_error') {
+        // connector-probleem: de rest heeft ook geen zin
+        explain(err, { isWrite: true, tool: 'foto_toevoegen', retry: () => openTrip(forTrip.slug, forStop) });
+        for (const rest of todo.slice(i + 1)) if (rest.state === 'klaar') { rest.state = 'fout'; rest.msg = 'niet geprobeerd'; }
+        renderShots();
+        break;
+      }
+    }
+    renderShots();
+  }
+  uploading = false;
+  $('photos-status').textContent = failed ? done + ' toegevoegd, ' + failed + ' niet gelukt.' : '';
+  if (done) {
+    notice('ok', [p(done + (done === 1 ? ' foto' : ' foto\'s') + ' toegevoegd bij ', code(s?.naam || forStop), forTrip.concept ? '. Concept-reizen blijven verborgen tot je het concept uitzet.' : '. Ze staan binnen een paar minuten online op rondjewereld.nl.')]);
+    await mcp.invalidate(SERVER, 'reis_lezen').catch(() => {});
+  }
+  updatePhotos();
+}
+
+$('photo-input').addEventListener('change', (e) => { addFiles(e.target.files); e.target.value = ''; });
+$('drop').addEventListener('dragover', (e) => { e.preventDefault(); $('drop').classList.add('over'); });
+$('drop').addEventListener('dragleave', () => $('drop').classList.remove('over'));
+$('drop').addEventListener('drop', (e) => { e.preventDefault(); $('drop').classList.remove('over'); if (stopId) addFiles(e.dataTransfer.files); });
+$('upload').addEventListener('click', uploadPhotos);
+$('photos-clear').addEventListener('click', () => { for (const s of shots) URL.revokeObjectURL(s.url); shots = []; renderShots(); $('photos-status').textContent = ''; });
 
 // ---------- dicteren (optioneel) ----------
 let partialBase = null;

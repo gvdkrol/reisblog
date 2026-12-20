@@ -2,7 +2,7 @@
 // blogberichten aan een reis toe te voegen. Opslaan = een commit op GitHub; GitHub Actions
 // bouwt en publiceert de site daarna zoals altijd.
 //
-// Lezen, stops toevoegen en blogberichten toevoegen; met ONLY_DRAFTS = "true" alleen in concept-reizen
+// Lezen, stops, blogberichten en foto's toevoegen; met ONLY_DRAFTS = "true" alleen in concept-reizen
 // (draft: true). Gepubliceerde reizen blijven onaangeroerd.
 //
 // Inloggen gaat via OAuth (de connector in claude.ai): een eigen inlogpagina met het
@@ -19,6 +19,8 @@ import { splitPosts, joinPosts, renderPost } from './posts.js';
 const API = 'https://api.github.com';
 const TRIPS = 'content/trips';
 const MAX_TEXT = 20000;
+const MAX_PHOTO_BYTES = 3 * 1024 * 1024; // na verkleinen in het bloggen-scherm ruim genoeg
+const MAX_CAPTION = 300;
 
 // ---------- hulpfuncties ----------
 const escape = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -30,11 +32,27 @@ function b64ToText(b64) {
   return new TextDecoder().decode(bytes);
 }
 
-function textToB64(text) {
-  const bytes = new TextEncoder().encode(text);
+function bytesToB64(bytes) {
   let bin = '';
   for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
   return btoa(bin);
+}
+const textToB64 = (text) => bytesToB64(new TextEncoder().encode(text));
+
+function b64ToBytes(b64) {
+  const bin = atob(String(b64).replace(/^data:[^,]*,/, '').replace(/\s/g, ''));
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return bytes;
+}
+
+// Soort afbeelding aan de eerste bytes herkennen (niet aan wat de aanroeper zegt).
+function imageKind(b) {
+  if (b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return 'jpg';
+  if (b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47) return 'png';
+  const ascii = (from, to) => String.fromCharCode(...b.subarray(from, to));
+  if (ascii(0, 4) === 'RIFF' && ascii(8, 12) === 'WEBP') return 'webp';
+  return null;
 }
 
 const dayMonth = new Intl.DateTimeFormat('nl-NL', { day: 'numeric', month: 'long', timeZone: 'UTC' });
@@ -67,8 +85,8 @@ async function ghError(res, what) {
 }
 
 // Een bestand lezen met zijn sha (nodig om veilig terug te schrijven).
-async function readFile(env, path) {
-  const ref = `?ref=${encodeURIComponent(env.BRANCH)}`;
+async function readFile(env, path, at = env.BRANCH) {
+  const ref = `?ref=${encodeURIComponent(at)}`;
   const res = await gh(env, `/contents/${path}${ref}`);
   if (res.status === 404) return null;
   if (!res.ok) throw await ghError(res, `lezen van ${path}`);
@@ -88,11 +106,59 @@ async function writeFile(env, path, text, sha, message) {
   });
 }
 
+// Meerdere bestanden in één commit (Git Data API), zodat de site maar één keer bouwt en
+// nooit een reis bevat die naar een nog niet opgeslagen foto verwijst.
+// head: de commit waarop de bestanden gebaseerd zijn (uit headSha, vóór het lezen).
+// files: [{ path, text }] of [{ path, base64 }]. Geeft false bij een gelijktijdige wijziging.
+async function headSha(env) {
+  const refRes = await gh(env, `/git/ref/heads/${encodeURIComponent(env.BRANCH)}`);
+  if (!refRes.ok) throw await ghError(refRes, 'lezen van de branch');
+  return (await refRes.json()).object.sha;
+}
+
+async function commitFiles(env, head, files, message) {
+  const branch = encodeURIComponent(env.BRANCH);
+  const commitRes = await gh(env, `/git/commits/${head}`);
+  if (!commitRes.ok) throw await ghError(commitRes, 'lezen van de laatste commit');
+  const baseTree = (await commitRes.json()).tree.sha;
+
+  const tree = [];
+  for (const f of files) {
+    const blobRes = await gh(env, '/git/blobs', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(f.base64 != null ? { content: f.base64, encoding: 'base64' } : { content: f.text, encoding: 'utf-8' }),
+    });
+    if (!blobRes.ok) throw await ghError(blobRes, `opslaan van ${f.path}`);
+    tree.push({ path: f.path, mode: '100644', type: 'blob', sha: (await blobRes.json()).sha });
+  }
+  const treeRes = await gh(env, '/git/trees', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ base_tree: baseTree, tree }),
+  });
+  if (!treeRes.ok) throw await ghError(treeRes, 'maken van de commit');
+  const newCommit = await gh(env, '/git/commits', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ message, tree: (await treeRes.json()).sha, parents: [head] }),
+  });
+  if (!newCommit.ok) throw await ghError(newCommit, 'maken van de commit');
+  const upd = await gh(env, `/git/refs/heads/${branch}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ sha: (await newCommit.json()).sha, force: false }),
+  });
+  if (upd.ok) return true;
+  if (upd.status === 422 || upd.status === 409) return false; // main is intussen verder: opnieuw
+  throw await ghError(upd, 'opslaan');
+}
+
 const validSlug = (s) => typeof s === 'string' && /^[a-z0-9-]{1,80}$/.test(s);
 
-async function readTrip(env, slug) {
+async function readTrip(env, slug, at) {
   if (!validSlug(slug)) throw new Error(`Ongeldige reis: ${slug}`);
-  const file = await readFile(env, `${TRIPS}/${slug}/trip.json`);
+  const file = await readFile(env, `${TRIPS}/${slug}/trip.json`, at);
   if (!file) throw new Error(`Reis "${slug}" bestaat niet. Vraag eerst reizen_lijst op.`);
   return { sha: file.sha, trip: JSON.parse(file.text) };
 }
@@ -187,6 +253,23 @@ const TOOLS = [
     annotations: { readOnlyHint: false, destructiveHint: true, title: 'Blogbericht wijzigen' },
   },
   {
+    name: 'foto_toevoegen',
+    description:
+      'Zet één foto bij een stop (achteraan de foto\'s van die stop), met een optioneel bijschrift. De foto komt als JPEG, PNG of WebP in base64; verklein hem vooraf tot max. ongeveer 1600 px (max. 3 MB). Wordt meteen opgeslagen (één commit); bij een gepubliceerde reis staat hij binnen een paar minuten online. Bedoeld voor het bloggen-scherm.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        reis: { type: 'string', description: 'slug van de reis' },
+        stop: { type: 'string', description: 'id van de stop, uit reis_lezen' },
+        foto: { type: 'string', description: 'de afbeelding, base64 (eventueel als data-URL)' },
+        bijschrift: { type: 'string', description: 'optioneel: korte tekst bij de foto' },
+      },
+      required: ['reis', 'stop', 'foto'],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, title: 'Foto toevoegen' },
+  },
+  {
     name: 'plaats_zoeken',
     description:
       'Zoekt een plaats, camping, hotel of bezienswaardigheid op (OpenStreetMap) en geeft max. 6 kandidaten met naam, omschrijving en coördinaten. Gebruik dit vóór stop_toevoegen en laat de gebruiker de juiste kiezen.',
@@ -258,6 +341,7 @@ async function callTool(name, args, env, props) {
         datum: s.date,
         type: s.type,
         concept: s.draft || undefined,
+        fotos: (s.photos || []).length,
         tekst: (s.text || '').slice(0, 300) + ((s.text || '').length > 300 ? '…' : ''),
       })),
     };
@@ -332,6 +416,49 @@ async function callTool(name, args, env, props) {
       },
       `Blog gewijzigd via Claude (${who}): ${title} — ${reis}`,
     );
+  }
+
+  if (name === 'foto_toevoegen') {
+    const { reis, stop } = args;
+    if (!validSlug(reis)) throw new Error(`Ongeldige reis: ${reis}`);
+    let bytes;
+    try {
+      bytes = b64ToBytes(args.foto || '');
+    } catch {
+      throw new Error('De foto is geen geldige base64.');
+    }
+    if (!bytes.length) throw new Error('De foto is leeg.');
+    if (bytes.length > MAX_PHOTO_BYTES) throw new Error(`De foto is te groot (${Math.round(bytes.length / 1024)} kB, max. ${MAX_PHOTO_BYTES / 1024 / 1024} MB). Verklein hem eerst.`);
+    const ext = imageKind(bytes);
+    if (!ext) throw new Error('Dit is geen JPEG-, PNG- of WebP-afbeelding.');
+    const caption = String(args.bijschrift || '').replace(/\s+/g, ' ').trim().slice(0, MAX_CAPTION);
+    const who = String(props?.naam || 'onbekend').slice(0, 40);
+    const base64 = bytesToB64(bytes);
+
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const head = await headSha(env);
+      const { trip } = await readTrip(env, reis, head); // precies de stand waarop de commit voortbouwt
+      if (!trip.draft && env.ONLY_DRAFTS !== 'false') {
+        throw new Error(`"${trip.title}" is geen concept-reis; de connector staat zo ingesteld dat hij alleen in concept-reizen schrijft (ONLY_DRAFTS).`);
+      }
+      const s = (trip.stops || []).find((x) => x.id === stop);
+      if (!s) throw new Error(`Stop "${stop}" bestaat niet in deze reis. Vraag eerst reis_lezen op.`);
+      const file = `${stop}-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}.${ext}`;
+      const src = `photos/${file}`;
+      (s.photos ||= []).push({ src, caption });
+      if (!trip.cover) trip.cover = src;
+      const ok = await commitFiles(
+        env,
+        head,
+        [
+          { path: `${TRIPS}/${reis}/${src}`, base64 },
+          { path: `${TRIPS}/${reis}/trip.json`, text: JSON.stringify(trip, null, 2) + '\n' },
+        ],
+        `Foto via Claude (${who}): ${s.name} — ${reis}`,
+      );
+      if (ok) return { opgeslagen: true, reis: trip.title, concept: !!trip.draft, stop: s.name, foto: src, fotos: s.photos.length, kB: Math.round(bytes.length / 1024) };
+    }
+    throw new Error('Opslaan lukte niet: de reis werd tegelijk ergens anders gewijzigd. Probeer het nog eens.');
   }
 
   if (name === 'plaats_zoeken') {
@@ -416,9 +543,9 @@ async function handleRpc(msg, env, props) {
       return reply({
         protocolVersion: asked && asked >= KNOWN_VERSIONS[0] ? asked : KNOWN_VERSIONS.at(-1),
         capabilities: { tools: { listChanged: false } },
-        serverInfo: { name: 'rondjewereld-blog', title: 'Rondjewereld reisblog', version: '0.4.0' },
+        serverInfo: { name: 'rondjewereld-blog', title: 'Rondjewereld reisblog', version: '0.5.0' },
         instructions:
-          'Hiermee schrijf je blogberichten in het reisblog van rondjewereld.nl. Werkwijze: reizen_lijst → reis_lezen → kies de stop op de juiste datum → laat de gebruiker titel en tekst bevestigen → tekst_toevoegen. Een bestaand bericht aanpassen: berichten_lezen → laat de gebruiker de nieuwe tekst bevestigen → bericht_wijzigen. Bestaat de plek nog niet: plaats_zoeken → laat de gebruiker de juiste kandidaat en het type (camping, hotel, bezienswaardigheid …) kiezen → stop_toevoegen → daarna tekst_toevoegen bij het nieuwe id. Bij een gepubliceerde reis (concept: false) komt alles binnen een paar minuten online: laat de gebruiker altijd eerst de tekst bevestigen. Schrijf in het Nederlands, in de stijl van de gebruiker; verzin geen feiten.',
+          'Hiermee schrijf je blogberichten in het reisblog van rondjewereld.nl. Werkwijze: reizen_lijst → reis_lezen → kies de stop op de juiste datum → laat de gebruiker titel en tekst bevestigen → tekst_toevoegen. Een bestaand bericht aanpassen: berichten_lezen → laat de gebruiker de nieuwe tekst bevestigen → bericht_wijzigen. Foto\'s gaan via het bloggen-scherm (foto_toevoegen). Bestaat de plek nog niet: plaats_zoeken → laat de gebruiker de juiste kandidaat en het type (camping, hotel, bezienswaardigheid …) kiezen → stop_toevoegen → daarna tekst_toevoegen bij het nieuwe id. Bij een gepubliceerde reis (concept: false) komt alles binnen een paar minuten online: laat de gebruiker altijd eerst de tekst bevestigen. Schrijf in het Nederlands, in de stijl van de gebruiker; verzin geen feiten.',
       });
     }
     case 'ping':
