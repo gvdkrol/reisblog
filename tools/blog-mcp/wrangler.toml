@@ -14,6 +14,9 @@ REPO = "gvdkrol/reisblog"
 BRANCH = "main"
 # "true" = alleen schrijven in concept-reizen (draft: true); "false" = ook in gepubliceerde reizen
 ONLY_DRAFTS = "false"
+# voor gebruikers_lijst: zelfde account en policy als tools/toegang
+ACCOUNT_ID = "3c4e7d0a515e07a1a125ea2b6a8040c7"
+POLICY_NAME = "Toegestaan"
 
 # opslag van de OAuth-gegevens (tokens alleen als hash)
 [[kv_namespaces]]
@@ -28,3 +31,4 @@ simple = { limit = 5, period = 60 }
 # Geheimen (niet in dit bestand, de repo is openbaar), via npx wrangler secret put <NAAM>:
 #   GITHUB_TOKEN   fine-grained token: alleen repo gvdkrol/reisblog, Contents: Read and write
 #   BLOG_PASSWORD  wachtwoord voor de inlogpagina (voor jou en je vrouw)
+#   CF_ACCESS_TOKEN  Cloudflare-token, alleen lezen: Access: Users Read + Access: Apps and Policies Read

@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Bloggebruikers</title>
+<meta name="claude:search" content="Overzicht van wie toegang heeft tot de besloten reisblog en wanneer iemand voor het laatst is ingelogd, live opgehaald via een connector. Je kunt zoeken, filteren en verversen. Donker vertrekbord met een geel bord als kop; ook wel gebruikerslijst, ledenlijst of aanmeldingen.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600&family=Barlow+Condensed:wght@700;800&display=swap">
+<style>
+/* Zelfde vertrekbord als bloggen.html: bewust één donker thema, net als rondjewereld.nl. */
+:root {
+  --sign: #ffcc00; --sign-ink: #121212; --bg: #08090a; --board: #0f1011; --tile: #1d1f21; --line: #2a2c2e;
+  --text: #f2efe6; --muted: #a5a39b; --ok: #7bd88f; --err: #ff8f7a;
+  --cond: 'Barlow Condensed', 'Arial Narrow', sans-serif;
+  --font: 'Barlow', 'Segoe UI', system-ui, sans-serif;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; min-width: 0; }
+[hidden] { display: none !important; }
+body {
+  margin: 0; background: var(--bg); color: var(--text); font: 400 16px/1.5 var(--font); overflow-x: clip;
+  padding: max(20px, env(safe-area-inset-top, 0px)) max(16px, env(safe-area-inset-right, 0px)) 48px max(16px, env(safe-area-inset-left, 0px));
+}
+.wrap { max-width: 900px; margin: 0 auto; display: grid; gap: 18px; }
+header { display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; background: var(--sign); color: var(--sign-ink); padding: 14px 18px; border-radius: 4px; }
+h1 { margin: 0; font: 800 clamp(2rem, 7vw, 2.7rem)/1 var(--cond); text-transform: uppercase; }
+button { font: 600 1rem/1.2 var(--font); min-height: 44px; padding: 8px 16px; border-radius: 3px; border: 1px solid var(--line); background: var(--tile); color: var(--text); cursor: pointer; }
+button:hover { border-color: var(--muted); }
+button:focus-visible, input:focus-visible { outline: 2px solid var(--sign); outline-offset: 2px; }
+button:disabled { opacity: .55; cursor: default; }
+header button { background: var(--sign-ink); border-color: var(--sign-ink); }
+header button:focus-visible { outline-color: var(--sign-ink); }
+
+/* filters zijn meteen de kerncijfers */
+.filters { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.filters button { display: grid; gap: 2px; text-align: left; padding: 10px 14px; background: var(--board); font-weight: 500; font-size: .95rem; color: var(--muted); align-content: start; }
+.filters b { font: 800 2.2rem/1 var(--cond); color: var(--text); font-variant-numeric: tabular-nums; }
+.filters button[aria-pressed="true"] { background: var(--tile); border-color: var(--sign); color: var(--text); }
+.filters button[aria-pressed="true"] b { color: var(--sign); }
+@media (max-width: 620px) { .filters { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+input { width: 100%; min-height: 44px; font: 500 1rem var(--font); padding: 10px 12px; background: var(--board); color: var(--text); border: 1px solid var(--line); border-radius: 3px; }
+#list { list-style: none; margin: 0; padding: 0; background: var(--board); border: 1px solid var(--line); border-radius: 4px; }
+#list li { display: grid; grid-template-columns: minmax(0, 1fr) 190px 170px; gap: 4px 16px; align-items: center; padding: 12px 16px; border-bottom: 1px solid var(--line); }
+#list li:last-child { border-bottom: 0; }
+.who { overflow-wrap: anywhere; font-weight: 600; }
+.sub { display: block; color: var(--muted); font-weight: 400; font-size: .9rem; }
+.when { font-weight: 600; color: var(--sign); }
+.when.never { color: var(--muted); font-weight: 400; }
+.state { color: var(--ok); font-size: .95rem; }
+.state.off { color: var(--err); }
+@media (max-width: 620px) { #list li { grid-template-columns: minmax(0, 1fr) auto; } .who { grid-column: 1 / -1; } }
+.empty, .foot { color: var(--muted); margin: 0; }
+.foot { font-size: .9rem; }
+#notice { border: 1px solid var(--line); background: var(--board); padding: 14px 16px; border-radius: 4px; display: grid; gap: 10px; justify-items: start; }
+#notice.err { border-color: var(--err); }
+#notice p { margin: 0; overflow-wrap: anywhere; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header><h1>Bloggebruikers</h1><button id="refresh" type="button" disabled>Verversen</button></header>
+  <div id="notice" role="status"><p>Verbinding maken met de connector…</p></div>
+  <main id="main" class="wrap" style="width:100%" hidden>
+    <div class="filters" id="filters" role="group" aria-label="Filter"></div>
+    <input id="search" type="search" placeholder="Zoek op naam of e-mailadres" aria-label="Zoek op naam of e-mailadres" autocomplete="off">
+    <ul id="list"></ul>
+    <p class="empty" id="empty" hidden>Niemand gevonden met dit filter.</p>
+    <p class="foot" id="foot"></p>
+  </main>
+</div>
+<script>
+{
+const SERVER = 'Rondjewereld mcp';
+const TOOL = 'gebruikers_lijst';
+const RECENT_DAYS = 30;
+const $ = (id) => document.getElementById(id);
+const dateFmt = new Intl.DateTimeFormat('nl-NL', { day: 'numeric', month: 'short', year: 'numeric' });
+const timeFmt = new Intl.DateTimeFormat('nl-NL', { hour: '2-digit', minute: '2-digit' });
+
+let mcp = null;
+let users = [];
+let filter = 'alle';
+
+const isRecent = (u) => u.laatste_aanmelding && Date.now() - Date.parse(u.laatste_aanmelding) < RECENT_DAYS * 864e5;
+const FILTERS = [
+  ['alle', 'Iedereen', () => true],
+  ['recent', `Ingelogd in de laatste ${RECENT_DAYS} dagen`, isRecent],
+  ['nooit', 'Nog nooit ingelogd', (u) => !u.laatste_aanmelding],
+  ['buiten', 'Niet in de toegangslijst', (u) => u.toegestaan === false],
+];
+
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text != null) e.textContent = text;
+  return e;
+}
+const when = (iso) => { const d = new Date(iso); return `${dateFmt.format(d)}, ${timeFmt.format(d)}`; };
+const access = (u) => (u.toegestaan === null ? 'Toegang onbekend' : u.toegestaan ? 'Heeft toegang' : 'Niet in toegangslijst');
+
+// ---------- meldingen ----------
+function notice(kind, lines, action) {
+  const box = $('notice');
+  box.className = kind;
+  box.replaceChildren(...lines.map((t) => el('p', '', t)));
+  if (action) {
+    const b = el('button', '', action[0]);
+    b.type = 'button';
+    b.addEventListener('click', action[1]);
+    box.append(b);
+  }
+  box.hidden = false;
+}
+const toolMessage = (err) => err?.result?.content?.find?.((b) => b.type === 'text')?.text || err?.message || 'De connector meldde een fout.';
+
+function explain(err) {
+  const c = err?.code;
+  const retry = ['Opnieuw proberen', load];
+  if (c === 'not_in_manifest' || /onbekende tool|unknown tool|tool.*not found/i.test(toolMessage(err))) {
+    notice('err', ['De connector kent de gebruikerslijst nog niet.', `Is de nieuwe versie al gepubliceerd? Ga dan naar claude.ai → Instellingen → Connectors → ${SERVER}, klik op Disconnect en daarna op Connect, en log opnieuw in.`], retry);
+  } else if (c === 'server_not_connected' || c === 'server_not_found' || c === 'selection_required') {
+    notice('err', [`De connector ${SERVER} is niet gevonden in dit Claude-account.`, 'Voeg hem toe in claude.ai → Instellingen → Connectors.'], retry);
+  } else if (c === 'needs_reauth') {
+    notice('err', [`Je bent uitgelogd bij de connector. Klik in claude.ai → Instellingen → Connectors bij ${SERVER} op Connect.`], retry);
+  } else if (c === 'approval_required' || c === 'consent_required') {
+    notice('err', ['Deze pagina mag de connector nog niet gebruiken. Klik op de knop en kies Toestaan.'], retry);
+  } else if (c === 'server_unavailable' || c === 'upstream_error' || c === 'rate_limited') {
+    notice('err', ['De connector antwoordde niet. Probeer het zo nog eens.'], retry);
+  } else {
+    notice('err', [toolMessage(err)], retry);
+  }
+}
+
+// ---------- lijst ----------
+function render() {
+  $('filters').replaceChildren(...FILTERS.map(([id, label, test]) => {
+    const b = el('button');
+    b.type = 'button';
+    b.setAttribute('aria-pressed', String(id === filter));
+    b.append(el('b', '', users.filter(test).length), label);
+    b.addEventListener('click', () => { filter = id; render(); $('filters').children[FILTERS.findIndex((f) => f[0] === id)].focus(); });
+    return b;
+  }));
+  const q = $('search').value.trim().toLowerCase();
+  const test = FILTERS.find((f) => f[0] === filter)[2];
+  const shown = users.filter((u) => test(u) && `${u.naam || ''} ${u.email}`.toLowerCase().includes(q));
+  $('list').replaceChildren(...shown.map((u) => {
+    const li = el('li');
+    const who = el('span', 'who', u.naam || u.email);
+    if (u.naam) who.append(el('span', 'sub', u.email));
+    if (u.eerste_keer) who.append(el('span', 'sub', `Voor het eerst op ${dateFmt.format(new Date(u.eerste_keer))}`));
+    li.append(who,
+      el('span', u.laatste_aanmelding ? 'when' : 'when never', u.laatste_aanmelding ? when(u.laatste_aanmelding) : 'Nog nooit ingelogd'),
+      el('span', u.toegestaan === false ? 'state off' : 'state', access(u)));
+    return li;
+  }));
+  $('list').hidden = !shown.length;
+  $('empty').hidden = !!shown.length;
+}
+
+let loading = false;
+async function load() {
+  if (loading || !mcp) return;
+  loading = true;
+  $('refresh').disabled = true;
+  $('refresh').textContent = 'Laden…';
+  try {
+    const res = await mcp.callTool(SERVER, TOOL, {}, { cache: { refresh: true } });
+    const data = typeof res.payload === 'string' ? JSON.parse(res.payload) : res.payload;
+    if (!Array.isArray(data?.gebruikers)) throw new Error('De connector gaf een onverwacht antwoord.');
+    users = data.gebruikers;
+    $('main').hidden = false;
+    $('foot').textContent = `Laatste aanmelding per persoon, opgehaald bij Cloudflare op ${when(data.opgehaald)}.`;
+    if (data.waarschuwing) notice('err', [`De toegangslijst kon niet worden gelezen; je ziet alleen wie ooit is ingelogd. ${data.waarschuwing}`]);
+    else $('notice').hidden = true;
+    render();
+  } catch (err) {
+    explain(err);
+  } finally {
+    loading = false;
+    $('refresh').disabled = false;
+    $('refresh').textContent = 'Verversen';
+  }
+}
+
+$('refresh').addEventListener('click', load);
+$('search').addEventListener('input', render);
+
+async function start(saved) {
+  if (saved?.filter && FILTERS.some((f) => f[0] === saved.filter)) filter = saved.filter;
+  if (saved?.search) $('search').value = saved.search;
+  mcp = await window.claude?.use?.('mcp');
+  if (!mcp) {
+    notice('err', ['In deze weergave kan de pagina geen connectors gebruiken. Open hem in claude.ai in de browser, ingelogd met je eigen account.']);
+    return;
+  }
+  $('refresh').disabled = false;
+  // Al toestemming gegeven? Dan meteen laden; anders eerst een knop (de eerste aanroep vraagt toestemming).
+  const perms = await window.claude.use('permissions');
+  const state = perms ? await perms.state('mcp:' + SERVER).catch(() => 'unavailable') : 'prompt';
+  if (state === 'granted') load();
+  else notice('', ['De lijst komt live uit Cloudflare. De eerste keer vraagt Claude of deze pagina de connector mag gebruiken.'], ['Gebruikers laden', load]);
+}
+const hot = window.claude?.hot;
+hot?.snapshot?.(() => ({ filter, search: $('search').value }));
+if (hot?.ready) hot.ready(start); else start(hot?.data);
+}
+</script>
+</body>
+</html>
