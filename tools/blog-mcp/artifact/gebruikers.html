@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Bloggebruikers</title>
-<meta name="claude:search" content="Overzicht van wie toegang heeft tot de besloten reisblog en wanneer iemand voor het laatst is ingelogd, live opgehaald via een connector. Je kunt zoeken, filteren en verversen. Donker vertrekbord met een geel bord als kop; ook wel gebruikerslijst, ledenlijst of aanmeldingen.">
+<meta name="claude:search" content="Overzicht van wie toegang heeft tot de besloten reisblog en wanneer iemand voor het laatst is ingelogd, live opgehaald via een connector. Je kunt zoeken, filteren, verversen en zelf een naam bij een adres zetten. Donker vertrekbord met een geel bord als kop; ook wel gebruikerslijst, ledenlijst of aanmeldingen.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600&family=Barlow+Condensed:wght@700;800&display=swap">
@@ -52,6 +52,12 @@ input { width: 100%; min-height: 44px; font: 500 1rem var(--font); padding: 10px
 .state { color: var(--ok); font-size: .95rem; }
 .state.off { color: var(--err); }
 @media (max-width: 620px) { #list li { grid-template-columns: minmax(0, 1fr) auto; } .who { grid-column: 1 / -1; } }
+.name-btn { min-height: 44px; padding: 4px 0; background: none; border: 0; color: var(--muted); font-size: .9rem; font-weight: 500; text-decoration: underline; text-underline-offset: 3px; }
+.name-btn:hover { color: var(--text); }
+.edit { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.edit input { flex: 1 1 160px; width: auto; }
+.edit .save { background: var(--sign); border-color: var(--sign); color: var(--sign-ink); }
+.edit p { flex-basis: 100%; margin: 0; color: var(--err); font-weight: 400; font-size: .9rem; }
 .empty, .foot { color: var(--muted); margin: 0; }
 .foot { font-size: .9rem; }
 #notice { border: 1px solid var(--line); background: var(--board); padding: 14px 16px; border-radius: 4px; display: grid; gap: 10px; justify-items: start; }
@@ -83,6 +89,10 @@ const timeFmt = new Intl.DateTimeFormat('nl-NL', { hour: '2-digit', minute: '2-d
 let mcp = null;
 let users = [];
 let filter = 'alle';
+// Cloudflare kent bij inloggen met een code geen namen: die vult de eigenaar zelf in (opslag van het artifact).
+let db = null;
+let names = new Map(); // e-mailadres → naam
+let editing = null;    // { email, value, busy, error }
 
 const isRecent = (u) => u.laatste_aanmelding && Date.now() - Date.parse(u.laatste_aanmelding) < RECENT_DAYS * 864e5;
 const FILTERS = [
@@ -134,6 +144,68 @@ function explain(err) {
   }
 }
 
+// ---------- namen ----------
+const nameOf = (u) => names.get(u.email) || u.naam;
+const nameDoc = (email) => db.doc('namen/' + [...new TextEncoder().encode(email)].map((b) => b.toString(16).padStart(2, '0')).join(''));
+
+async function connectNames() {
+  db = await window.claude.use('db');
+  if (!db) return;
+  db.collection('namen').onSnapshot((snap) => {
+    names = new Map(snap.docs.map((d) => d.data()).filter((d) => d?.email && d.naam).map((d) => [d.email, String(d.naam)]));
+    if (!editing) render();
+  }, () => { db = null; if (!editing) render(); });
+  if (!editing) render();
+}
+
+function edit(email, value) {
+  editing = { email, value };
+  render();
+  $('name-input')?.focus();
+}
+function stopEdit() {
+  const { email } = editing;
+  editing = null;
+  render();
+  document.querySelector(`[data-email="${CSS.escape(email)}"]`)?.focus();
+}
+async function saveName() {
+  const { email } = editing;
+  const naam = editing.value.replace(/\s+/g, ' ').trim();
+  editing.busy = true;
+  editing.error = '';
+  render();
+  try {
+    if (naam) await nameDoc(email).set({ email, naam });
+    else await nameDoc(email).delete();
+    if (naam) names.set(email, naam); else names.delete(email);
+    stopEdit();
+  } catch (err) {
+    editing.busy = false;
+    editing.error = 'Opslaan lukte niet. Probeer het nog eens.';
+    render();
+    $('name-input')?.focus();
+  }
+}
+function editForm() {
+  const form = el('form', 'edit');
+  const input = el('input');
+  Object.assign(input, { id: 'name-input', value: editing.value, maxLength: 80, autocomplete: 'off', placeholder: 'Naam', disabled: !!editing.busy });
+  input.setAttribute('aria-label', `Naam bij ${editing.email}`);
+  input.addEventListener('input', () => { editing.value = input.value; });
+  input.addEventListener('keydown', (e) => { if (e.key === 'Escape') stopEdit(); });
+  const save = el('button', 'save', editing.busy ? 'Opslaan…' : 'Opslaan');
+  save.disabled = !!editing.busy;
+  const cancel = el('button', '', 'Annuleren');
+  cancel.type = 'button';
+  cancel.disabled = !!editing.busy;
+  cancel.addEventListener('click', stopEdit);
+  form.addEventListener('submit', (e) => { e.preventDefault(); saveName(); });
+  form.append(input, save, cancel);
+  if (editing.error) form.append(el('p', '', editing.error));
+  return form;
+}
+
 // ---------- lijst ----------
 function render() {
   $('filters').replaceChildren(...FILTERS.map(([id, label, test]) => {
@@ -146,12 +218,22 @@ function render() {
   }));
   const q = $('search').value.trim().toLowerCase();
   const test = FILTERS.find((f) => f[0] === filter)[2];
-  const shown = users.filter((u) => test(u) && `${u.naam || ''} ${u.email}`.toLowerCase().includes(q));
+  const shown = users.filter((u) => test(u) && `${nameOf(u) || ''} ${u.email}`.toLowerCase().includes(q));
   $('list').replaceChildren(...shown.map((u) => {
     const li = el('li');
-    const who = el('span', 'who', u.naam || u.email);
-    if (u.naam) who.append(el('span', 'sub', u.email));
+    const naam = nameOf(u);
+    const who = el('div', 'who', naam || u.email);
+    if (naam) who.append(el('span', 'sub', u.email));
     if (u.eerste_keer) who.append(el('span', 'sub', `Voor het eerst op ${dateFmt.format(new Date(u.eerste_keer))}`));
+    if (editing?.email === u.email) who.append(editForm());
+    else if (db) {
+      const b = el('button', 'name-btn', naam ? 'Naam wijzigen' : 'Naam toevoegen');
+      b.type = 'button';
+      b.dataset.email = u.email;
+      b.setAttribute('aria-label', `${b.textContent} bij ${u.email}`);
+      b.addEventListener('click', () => { if (!editing?.busy) edit(u.email, naam || ''); });
+      who.append(b);
+    }
     li.append(who,
       el('span', u.laatste_aanmelding ? 'when' : 'when never', u.laatste_aanmelding ? when(u.laatste_aanmelding) : 'Nog nooit ingelogd'),
       el('span', u.toegestaan === false ? 'state off' : 'state', access(u)));
@@ -192,6 +274,8 @@ $('search').addEventListener('input', render);
 async function start(saved) {
   if (saved?.filter && FILTERS.some((f) => f[0] === saved.filter)) filter = saved.filter;
   if (saved?.search) $('search').value = saved.search;
+  if (saved?.editing) editing = saved.editing;
+  if (window.claude?.use) connectNames().catch(() => {});
   mcp = await window.claude?.use?.('mcp');
   if (!mcp) {
     notice('err', ['In deze weergave kan de pagina geen connectors gebruiken. Open hem in claude.ai in de browser, ingelogd met je eigen account.']);
@@ -205,7 +289,7 @@ async function start(saved) {
   else notice('', ['De lijst komt live uit Cloudflare. De eerste keer vraagt Claude of deze pagina de connector mag gebruiken.'], ['Gebruikers laden', load]);
 }
 const hot = window.claude?.hot;
-hot?.snapshot?.(() => ({ filter, search: $('search').value }));
+hot?.snapshot?.(() => ({ filter, search: $('search').value, editing: editing && { email: editing.email, value: editing.value } }));
 if (hot?.ready) hot.ready(start); else start(hot?.data);
 }
 </script>
