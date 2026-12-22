@@ -9,12 +9,14 @@
 // wachtwoord BLOG_PASSWORD. Geheimen (niet in de repo, via npx wrangler secret put):
 //   GITHUB_TOKEN    fine-grained token, alleen repo gvdkrol/reisblog, Contents: Read and write
 //   BLOG_PASSWORD   wachtwoord voor de inlogpagina
+//   CF_ACCESS_TOKEN alleen lezen in Cloudflare Access (voor gebruikers_lijst)
 
 import { OAuthProvider, AuthorizationError, CimdFetchError } from '@cloudflare/workers-oauth-provider';
 // Dezelfde regels als de editor: routes per traject (OSRM, met cache op key) en stop-id's.
 import { routeLegs } from '../../scripts/routing.mjs';
 import { slugify } from '../../src/slugify.js';
 import { splitPosts, joinPosts, renderPost } from './posts.js';
+import { listUsers } from './gebruikers.js';
 
 const API = 'https://api.github.com';
 const TRIPS = 'content/trips';
@@ -301,6 +303,13 @@ const TOOLS = [
     },
     annotations: { readOnlyHint: false, destructiveHint: false, title: 'Stop toevoegen' },
   },
+  {
+    name: 'gebruikers_lijst',
+    description:
+      'Wie toegang heeft tot de besloten reisblog (rondjewereld.nl/reizen) en wanneer die persoon voor het laatst is ingelogd, uit Cloudflare Access. toegestaan: staat nu in de toegangslijst; laatste_aanmelding null = nog nooit ingelogd. Alleen lezen. Bevat e-mailadressen van bezoekers: gebruik het alleen als de gebruiker ernaar vraagt en zet ze nooit in een blogbericht.',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+    annotations: { readOnlyHint: true, title: 'Bloggebruikers bekijken' },
+  },
 ];
 
 async function listTrips(env) {
@@ -328,6 +337,7 @@ async function listTrips(env) {
 
 async function callTool(name, args, env, props) {
   if (name === 'reizen_lijst') return listTrips(env);
+  if (name === 'gebruikers_lijst') return listUsers(env);
 
   if (name === 'reis_lezen') {
     const { trip } = await readTrip(env, args.reis);
@@ -543,7 +553,7 @@ async function handleRpc(msg, env, props) {
       return reply({
         protocolVersion: asked && asked >= KNOWN_VERSIONS[0] ? asked : KNOWN_VERSIONS.at(-1),
         capabilities: { tools: { listChanged: false } },
-        serverInfo: { name: 'rondjewereld-blog', title: 'Rondjewereld reisblog', version: '0.5.0' },
+        serverInfo: { name: 'rondjewereld-blog', title: 'Rondjewereld reisblog', version: '0.6.0' },
         instructions:
           'Hiermee schrijf je blogberichten in het reisblog van rondjewereld.nl. Werkwijze: reizen_lijst → reis_lezen → kies de stop op de juiste datum → laat de gebruiker titel en tekst bevestigen → tekst_toevoegen. Een bestaand bericht aanpassen: berichten_lezen → laat de gebruiker de nieuwe tekst bevestigen → bericht_wijzigen. Foto\'s gaan via het bloggen-scherm (foto_toevoegen). Bestaat de plek nog niet: plaats_zoeken → laat de gebruiker de juiste kandidaat en het type (camping, hotel, bezienswaardigheid …) kiezen → stop_toevoegen → daarna tekst_toevoegen bij het nieuwe id. Bij een gepubliceerde reis (concept: false) komt alles binnen een paar minuten online: laat de gebruiker altijd eerst de tekst bevestigen. Schrijf in het Nederlands, in de stijl van de gebruiker; verzin geen feiten.',
       });
