@@ -18,6 +18,13 @@ POLICY_NAME = "Toegestaan"
 [[send_email]]
 name = "MAIL"
 
+# mail bij aanmeldingen (aanmeldingen.js): elke 5 minuten kijken; KV onthoudt wat al gemeld is
+[triggers]
+crons = ["*/5 * * * *"]
+
+[[kv_namespaces]]
+binding = "STAND"
+
 # max. 3 aanvragen per minuut per IP
 [[ratelimits]]
 name = "LIMIT"
@@ -26,7 +33,7 @@ simple = { limit = 3, period = 60 }
 
 # Geheimen (niet in dit bestand, de repo is openbaar), via npx wrangler@4 secret put <NAAM>:
 #   OWNER         e-mailadres van de beheerder (ontvangt aanvragen, mag goedkeuren)
-#   CF_API_TOKEN  token met "Access: Apps and Policies – Edit"
+#   CF_API_TOKEN  token met "Access: Apps and Policies – Edit" en "Access: Audit Logs – Read"
 
 # logo.png wordt als binaire data in de Worker meegenomen (import LOGO from "./logo.png")
 [[rules]]

@@ -4,6 +4,7 @@
 // /beheer/goedkeuren  achter Access, alleen OWNER: bevestigen → e-mailadres in de Access-policy "Toegestaan"
 // Andere paden komen hier niet langs (zie routes in wrangler.toml); die gaan gewoon naar GitHub Pages.
 import { EmailMessage } from "cloudflare:email";
+import { meldAanmeldingen } from "./aanmeldingen.js";
 import LOGO from "./logo.png"; // geel bord met camper + "RONDJEWERELD.NL", ook voor de Access-inlogpagina
 
 const SITE = "https://rondjewereld.nl";
@@ -26,8 +27,19 @@ export default {
       return page("Er ging iets mis", `<p>${esc(e.message || e)}</p><p><a href="${esc(req.url)}">Probeer opnieuw</a></p>`, 500);
     }
     return page("Niet gevonden", `<p><a href="${SITE}/">Naar rondjewereld.nl</a></p>`, 404);
-  }
+  },
+  // elke 5 minuten: mail bij nieuwe aanmeldingen
+  scheduled: (event, env) => meldAanmeldingen(env, { cf, mail: msg => mailAanmeldingen(env, msg) })
 };
+
+async function mailAanmeldingen(env, { subject, rows }) {
+  const td = `style="padding:4px 14px 4px 0;border-bottom:1px solid #ddd"`;
+  const html = `<div style="font:15px/1.5 system-ui,sans-serif;color:#1d2627">
+<table style="border-collapse:collapse;font-size:14px">
+${rows.map(r => `<tr><td ${td}><b>${esc(r.email)}</b></td><td ${td}>${r.gelukt ? "ingelogd" : "niet gelukt"}</td><td ${td}>${esc(r.wanneer)}</td><td ${td}>${esc(r.land)}</td></tr>`).join("\n")}
+</table></div>`;
+  await env.MAIL.send(new EmailMessage(FROM, env.OWNER, mime({ from: `rondjewereld.nl <${FROM}>`, to: env.OWNER, replyTo: env.OWNER, subject, html })));
+}
 
 /* ---------- aanvraag ---------- */
 async function submit(req, env) {
