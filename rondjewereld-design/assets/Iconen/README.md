@@ -1,0 +1,1 @@
+Negentien gevulde pictogrammen op een raster van 24, in één kleur (`currentColor`). Als afbeelding zijn ze zwart, dus alleen bruikbaar op geel of papier; zet ze inline voor een andere kleur. Gebruik per begrip steeds hetzelfde pictogram: `camper-side` is het merk en ook een camping, `suitcases` de vertrekhal, `house` thuis, `star` een highlight.

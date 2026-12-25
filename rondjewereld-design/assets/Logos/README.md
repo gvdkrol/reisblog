@@ -1,0 +1,1 @@
+Het merk als afbeelding. `rondjewereld-logobord.png` is het gele bord met camper en naam (779 bij 152), voor plekken waar je geen HTML kunt zetten, zoals een inlogpagina of mail. `rondjewereld-favicon.png` is het gele vakje met RW voor het browsertabblad (64 bij 64). In een pagina gebruik je liever het onderdeel Logobord.

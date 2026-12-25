@@ -1,0 +1,1 @@
+Vier eigen foto's als voorbeeld, uit het album op de startpagina: Perito Moreno (2011), Torres del Paine (2011), Laguna Miscanti (2011) en Sossusvlei (2013). Verkleind tot 1200px; gebruik in een echt project foto's van dat onderwerp.
